@@ -16,8 +16,7 @@ import (
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/pkg/exit"
 	"github.com/supanadit/ezx/pkg/logging"
-	"github.com/supanadit/ezx/rotator"
-	"github.com/supanadit/ezx/spawn"
+	"github.com/supanadit/ezx/pkg/logrotate"
 )
 
 // HealthService is the readiness port the supervisor drives (consumer-owned).
@@ -29,7 +28,28 @@ type HealthService interface {
 
 // ProcessFactory constructs a ProcessRepository handle for a ProcessNode. It is
 // injected so the orchestrator never imports a concrete driver.
-type ProcessFactory func(node domain.ProcessNode) spawn.ProcessRepository
+// ProcessRepository is the consumer-owned port for one node's process handle.
+// Any process adapter with this method set satisfies it structurally.
+type ProcessRepository interface {
+	Start(ctx context.Context, env []string, lc domain.LogConfig) error
+	Wait() (int, error)
+	Signal(sig os.Signal) error
+	Kill() error
+	PID() int
+	Done() <-chan struct{}
+	Output() (stdout, stderr string)
+}
+
+// ProcessFactory constructs the process handle for a node.
+type ProcessFactory func(node domain.ProcessNode) ProcessRepository
+
+// Rotator supervises the app-owned log files of one node.
+type Rotator interface {
+	Run(ctx context.Context, cfg domain.LogRotateConfig, target logrotate.Target) error
+}
+
+// RotatorFactory constructs a Rotator.
+type RotatorFactory func() Rotator
 
 // Service is the supervisor. It composes the module Ports to run a ProcessChain.
 type Service struct {
@@ -43,7 +63,7 @@ type Service struct {
 
 	// rotatorFactory builds a per-node log-rotation session for nodes that set
 	// LogRotate. Nil disables the feature (the default; set via SetRotator).
-	rotatorFactory rotator.Factory
+	rotatorFactory RotatorFactory
 
 	// now returns the current time. It is injectable so tests can drive the
 	// scheduler deterministically (e.g. jump to the next cron boundary)
@@ -96,20 +116,20 @@ func (s *Service) SetClock(now func() time.Time, sleep func(d time.Duration) <-c
 // themselves (node.LogRotate). It is optional: when unset (or passed nil), a
 // node's LogRotate config is ignored. It is a setter rather than a constructor
 // parameter so existing construction sites stay unchanged.
-func (s *Service) SetRotator(f rotator.Factory) {
+func (s *Service) SetRotator(f RotatorFactory) {
 	s.rotatorFactory = f
 }
 
-// liveTarget is the rotator.Target handed to a node's rotation session. It
+// liveTarget is the logrotate.Target handed to a node's rotation session. It
 // tracks the current process handle so a restart is reflected without
 // restarting the watcher, and reports PID 0 once the process has exited so a
 // pass never signals a reaped (and possibly reused) PID.
 type liveTarget struct {
 	mu   sync.Mutex
-	proc spawn.ProcessRepository
+	proc ProcessRepository
 }
 
-func (t *liveTarget) set(p spawn.ProcessRepository) {
+func (t *liveTarget) set(p ProcessRepository) {
 	t.mu.Lock()
 	t.proc = p
 	t.mu.Unlock()
@@ -984,7 +1004,7 @@ func (s *Service) pollReadiness(ctx context.Context, probe *domain.Probe) {
 type superviseDeps struct {
 	ctx    context.Context
 	node   domain.ProcessNode
-	proc   spawn.ProcessRepository
+	proc   ProcessRepository
 	co     *coordinator
 	rotate *liveTarget
 }
@@ -1341,7 +1361,7 @@ func (s *Service) triggerFor(name string) *trigger {
 // signaling — even when ctx is already cancelled (e.g. a parent process exited
 // and cancelled the node context, so its supervised children must still drain
 // cleanly) — rather than returning ctx.Err() immediately.
-func (s *Service) drain(ctx context.Context, proc spawn.ProcessRepository, cfg domain.ShutdownConfig) error {
+func (s *Service) drain(ctx context.Context, proc ProcessRepository, cfg domain.ShutdownConfig) error {
 	if err := proc.Signal(cfg.Signal); err != nil {
 		s.log.Warn("signal failed: %v", err)
 	}

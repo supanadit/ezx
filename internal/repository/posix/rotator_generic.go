@@ -8,7 +8,7 @@ import (
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/internal/repository"
 	"github.com/supanadit/ezx/pkg/fsx"
-	"github.com/supanadit/ezx/rotator"
+	"github.com/supanadit/ezx/pkg/logrotate"
 )
 
 // Defaults for LogRotateConfig when the group and per-file values are unset.
@@ -185,7 +185,7 @@ func isOversized(cfg domain.LogRotateConfig, size int64) bool {
 }
 
 // targetAvailable reports whether a reopen signal can be delivered.
-func targetAvailable(target rotator.Target) bool {
+func targetAvailable(target logrotate.Target) bool {
 	return target != nil && target.PID() > 0
 }
 
@@ -194,7 +194,7 @@ func targetAvailable(target rotator.Target) bool {
 // crossed file, send the reopen signal once per distinct signal, and only then
 // compress and prune — so a rename+compress can never archive bytes the app
 // writes before it reopens (compressing first is the classic bug).
-func (r *Rotator) rotatePass(cfg domain.LogRotateConfig, target rotator.Target) {
+func (r *Rotator) rotatePass(cfg domain.LogRotateConfig, target logrotate.Target) {
 	reopen := repository.ReopenModeOrDefault(cfg)
 	if reopen == domain.ReopenSignal && !targetAvailable(target) {
 		if repository.OnMissingPidOrDefault(cfg) == domain.OnMissingPidFail {
@@ -272,7 +272,7 @@ func (r *Rotator) rotatePass(cfg domain.LogRotateConfig, target rotator.Target) 
 // signalOnce sends the reopen signal for each distinct signal among the
 // successfully rotated files. Several logs usually belong to the same process,
 // so a shared signal is delivered once for the whole pass.
-func (r *Rotator) signalOnce(cfg domain.LogRotateConfig, crossed []crossedFile, target rotator.Target) {
+func (r *Rotator) signalOnce(cfg domain.LogRotateConfig, crossed []crossedFile, target logrotate.Target) {
 	sent := map[string]bool{}
 	for _, cf := range crossed {
 		if cf.archive == "" {

@@ -18,11 +18,10 @@ import (
 	"github.com/supanadit/ezx/internal/repository/posix"
 	"github.com/supanadit/ezx/pkg/exit"
 	"github.com/supanadit/ezx/pkg/logging"
-	"github.com/supanadit/ezx/rotator"
-	"github.com/supanadit/ezx/spawn"
+	"github.com/supanadit/ezx/pkg/logrotate"
 )
 
-// fakeProc implements spawn.ProcessRepository for testing. It records start
+// fakeProc implements ProcessRepository for testing. It records start
 // order and exit codes, and never actually spawns a spawn.
 type fakeProc struct {
 	name     string
@@ -119,7 +118,7 @@ func (r *recordingLogger) contains(substr string) bool {
 // newTestService wires fakes into a Service.
 func newTestService(procs map[string]*fakeProc) *Service {
 	return NewService(
-		func(node domain.ProcessNode) spawn.ProcessRepository {
+		func(node domain.ProcessNode) ProcessRepository {
 			return procs[node.Name]
 		},
 		&fakeLogger{},
@@ -159,7 +158,7 @@ func newTestServiceWithExec(procs map[string]*fakeProc) (*Service, *fakeExec) {
 	d := testDeps()
 	d.Exec = ex
 	return NewService(
-		func(node domain.ProcessNode) spawn.ProcessRepository {
+		func(node domain.ProcessNode) ProcessRepository {
 			return procs[node.Name]
 		},
 		&fakeLogger{},
@@ -179,7 +178,7 @@ func testDeps() Deps {
 
 var _ logging.Logger = (*fakeLogger)(nil)
 var _ logging.Logger = (*recordingLogger)(nil)
-var _ spawn.ProcessRepository = (*fakeProc)(nil)
+var _ ProcessRepository = (*fakeProc)(nil)
 
 // TestRunOptionalChildNonFatal verifies that an Optional child that exits
 // non-zero does NOT cancel the parent tree and does not surface an error from
@@ -539,7 +538,7 @@ func TestRunRestartsOnFailure(t *testing.T) {
 	var mu sync.Mutex
 	handles := 0
 	svc := NewService(
-		func(node domain.ProcessNode) spawn.ProcessRepository {
+		func(node domain.ProcessNode) ProcessRepository {
 			mu.Lock()
 			handles++
 			mu.Unlock()
@@ -1268,7 +1267,7 @@ func TestOneshotRestartRetriesThenSucceeds(t *testing.T) {
 	var mu sync.Mutex
 	attempts := 0
 	svc := NewService(
-		func(node domain.ProcessNode) spawn.ProcessRepository {
+		func(node domain.ProcessNode) ProcessRepository {
 			mu.Lock()
 			attempts++
 			code := 0
@@ -1423,7 +1422,7 @@ func TestReadinessSuccessIsLogged(t *testing.T) {
 	procs := map[string]*fakeProc{"svc": newFakeProc("svc", 0, nil)}
 	log := &recordingLogger{}
 	svc := NewService(
-		func(node domain.ProcessNode) spawn.ProcessRepository { return procs[node.Name] },
+		func(node domain.ProcessNode) ProcessRepository { return procs[node.Name] },
 		log, nil, testDeps(),
 	)
 
@@ -1633,7 +1632,7 @@ func TestDAGDiamond(t *testing.T) {
 func TestDAGOptionalDepFailureSkipsDependents(t *testing.T) {
 	startC := make(chan string, 10)
 	svc := NewService(
-		func(node domain.ProcessNode) spawn.ProcessRepository {
+		func(node domain.ProcessNode) ProcessRepository {
 			if node.Name == "b" {
 				return &failingStartProc{name: node.Name}
 			}
@@ -1823,7 +1822,7 @@ func TestDAGMixedEdgeWaitModes(t *testing.T) {
 	b := &blockingProc{name: "b", startC: startC, done: make(chan struct{})}
 	c := &blockingProc{name: "c", startC: startC, done: make(chan struct{})}
 	svc := NewService(
-		func(node domain.ProcessNode) spawn.ProcessRepository {
+		func(node domain.ProcessNode) ProcessRepository {
 			switch node.Name {
 			case "a":
 				return a
@@ -1953,7 +1952,7 @@ func TestDAGExitEdgeLongRunningNeverExits(t *testing.T) {
 	blocking := &blockingProc{name: "svc", startC: startC, done: make(chan struct{})}
 	app := newFakeProc("app", 0, startC)
 	svc := NewService(
-		func(node domain.ProcessNode) spawn.ProcessRepository {
+		func(node domain.ProcessNode) ProcessRepository {
 			if node.Name == "svc" {
 				return blocking
 			}
@@ -2050,11 +2049,11 @@ func TestDAGLegacyEqualsPerEdgeReady(t *testing.T) {
 // still observe its target.
 type fakeRotator struct {
 	called     chan domain.LogRotateConfig
-	target     rotator.Target
+	target     logrotate.Target
 	pidAtStart int
 }
 
-func (f *fakeRotator) Run(ctx context.Context, cfg domain.LogRotateConfig, target rotator.Target) error {
+func (f *fakeRotator) Run(ctx context.Context, cfg domain.LogRotateConfig, target logrotate.Target) error {
 	f.target = target
 	f.pidAtStart = target.PID()
 	f.called <- cfg
@@ -2070,7 +2069,7 @@ func TestLogRotateSessionStarted(t *testing.T) {
 	procs["app"].delay = 200 * time.Millisecond
 	svc := newTestService(procs)
 	fr := &fakeRotator{called: make(chan domain.LogRotateConfig, 1)}
-	svc.SetRotator(func() rotator.Rotator { return fr })
+	svc.SetRotator(func() Rotator { return fr })
 
 	noExec := false
 	chain := domain.ProcessChain{
@@ -2114,7 +2113,7 @@ func TestNoLogRotateSessionWithoutConfig(t *testing.T) {
 	procs["app"].delay = 50 * time.Millisecond
 	svc := newTestService(procs)
 	fr := &fakeRotator{called: make(chan domain.LogRotateConfig, 1)}
-	svc.SetRotator(func() rotator.Rotator { return fr })
+	svc.SetRotator(func() Rotator { return fr })
 
 	noExec := false
 	chain := domain.ProcessChain{

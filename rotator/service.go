@@ -11,20 +11,10 @@ package rotator
 
 import (
 	"context"
-	"os"
 
 	"github.com/supanadit/ezx/domain"
+	"github.com/supanadit/ezx/pkg/logrotate"
 )
-
-// Target is the supervised process a rotation pass sends its reopen signal to.
-// *system.ProcessRepository satisfies it structurally; the orchestrator wraps
-// the live handle so a restart is reflected without restarting the watcher.
-type Target interface {
-	// PID returns the process's PID, or 0 when it is not running.
-	PID() int
-	// Signal sends a signal (e.g. USR1) to the process.
-	Signal(sig os.Signal) error
-}
 
 // Rotator supervises the app-owned log files of one node: it watches the
 // configured directories and rotates files as writes push them past their
@@ -33,7 +23,7 @@ type Rotator interface {
 	// Run watches and rotates until ctx is done. It returns when ctx is
 	// cancelled. Configuration and I/O errors are logged and skipped — a
 	// rotation failure never aborts the supervised process.
-	Run(ctx context.Context, cfg domain.LogRotateConfig, target Target) error
+	Run(ctx context.Context, cfg domain.LogRotateConfig, target logrotate.Target) error
 }
 
 // Factory constructs a Rotator. It is injected by the composition root so the

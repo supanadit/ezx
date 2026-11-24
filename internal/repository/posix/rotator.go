@@ -2,7 +2,7 @@
 // process writes itself. It watches the configured log directories with
 // fsnotify and rotates a file when a write pushes it past its threshold, then
 // renames it and sends the configured reopen signal to the process. It
-// implements the rotator.Rotator Port; the orchestrator starts one session per
+// implements the rotator Port; the orchestrator starts one session per
 // node for the node's supervised lifetime.
 package posix
 
@@ -19,7 +19,7 @@ import (
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/internal/repository"
 	"github.com/supanadit/ezx/pkg/logging"
-	"github.com/supanadit/ezx/rotator"
+	"github.com/supanadit/ezx/pkg/logrotate"
 )
 
 // rotateThrottle bounds how often a change event can trigger a rotation pass.
@@ -42,7 +42,7 @@ func NewRotator(log logging.Logger) *Rotator {
 // rotates on change until ctx is done. The initial pass handles a file that is
 // already oversized when the process starts. Rotation errors are logged and
 // skipped; Run returns only when ctx is cancelled or the watcher cannot start.
-func (r *Rotator) Run(ctx context.Context, cfg domain.LogRotateConfig, target rotator.Target) error {
+func (r *Rotator) Run(ctx context.Context, cfg domain.LogRotateConfig, target logrotate.Target) error {
 	if target == nil {
 		return nil
 	}

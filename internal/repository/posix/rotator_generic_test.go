@@ -13,7 +13,7 @@ import (
 
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/pkg/logging"
-	"github.com/supanadit/ezx/rotator"
+	"github.com/supanadit/ezx/pkg/logrotate"
 )
 
 // testLogger is a silent logging.Logger.
@@ -46,7 +46,7 @@ func (f *fakeTarget) signals() []os.Signal {
 	return append([]os.Signal(nil), f.sigs...)
 }
 
-var _ rotator.Target = (*fakeTarget)(nil)
+var _ logrotate.Target = (*fakeTarget)(nil)
 
 func rotateWrite(t *testing.T, path, content string) {
 	t.Helper()

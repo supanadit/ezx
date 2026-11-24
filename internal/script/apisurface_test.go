@@ -96,7 +96,7 @@ var subObjectSurfaces = []apiSurface{
 		"property", "line", "add", "addAll", "repeat", "raw", "wrap", "section",
 		"sectionNamed", "reset", "removeScope", "fragment", "define",
 	}},
-	{name: "process.spawn() → ProcessHandle", typ: reflect.TypeOf(&ProcessHandle{}), methods: []string{
+	{name: "process.spawn() → ProcessHandle", typ: reflect.TypeOf(&SpawnedProcess{}), methods: []string{
 		"start", "wait", "signal", "kill", "pid",
 	}},
 	{name: "config.builder() → ConfigBuilder", typ: reflect.TypeOf(&ConfigBuilder{}), methods: []string{

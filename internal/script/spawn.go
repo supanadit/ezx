@@ -11,12 +11,23 @@ import (
 
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/pkg/scriptengine"
-	"github.com/supanadit/ezx/spawn"
 )
 
 // ProcessFactory constructs a ProcessRepository handle for a ProcessNode. It
 // mirrors orchestrator.ProcessFactory so scripts can spawn processes.
-type ProcessFactory func(node domain.ProcessNode) spawn.ProcessRepository
+// ProcessHandle is the consumer-owned port for one node's process handle.
+type ProcessHandle interface {
+	Start(ctx context.Context, env []string, lc domain.LogConfig) error
+	Wait() (int, error)
+	Signal(sig os.Signal) error
+	Kill() error
+	PID() int
+	Done() <-chan struct{}
+	Output() (stdout, stderr string)
+}
+
+// ProcessFactory constructs the process handle for a node.
+type ProcessFactory func(node domain.ProcessNode) ProcessHandle
 
 // ProcessExecer is the local driven-side Port for replacing the current process
 // image (ezx.process.exec), declared here so delivery never imports the OS
@@ -59,15 +70,15 @@ func NewProcessModule(d processModuleDeps) *ProcessModule {
 
 // Spawn launches a process from a JS options object (binary, args, env,
 // workingDir) and returns a script-visible process handle.
-func (m *ProcessModule) Spawn(node domain.ProcessNode) *ProcessHandle {
+func (m *ProcessModule) Spawn(node domain.ProcessNode) *SpawnedProcess {
 	repo := m.factory(node)
-	return &ProcessHandle{ctx: m.ctx, repo: repo}
+	return &SpawnedProcess{ctx: m.ctx, repo: repo}
 }
 
-// ProcessHandle wraps a spawn.ProcessRepository as the script-visible handle.
-type ProcessHandle struct {
+// SpawnedProcess wraps a ProcessHandle as the script-visible handle.
+type SpawnedProcess struct {
 	ctx  context.Context
-	repo spawn.ProcessRepository
+	repo ProcessHandle
 
 	cancelOnce sync.Once
 	cancelDone chan struct{}
@@ -86,7 +97,7 @@ func (m *ProcessModule) Exec(node domain.ProcessNode) error {
 // repo's Done), so unlike os/exec's CommandContext watcher it cannot leak a
 // goroutine per spawn; and it signals rather than kills, so the caller's own
 // cooperative shutdown still wins.
-func (h *ProcessHandle) Start(env []string) error {
+func (h *SpawnedProcess) Start(env []string) error {
 	if err := h.repo.Start(h.ctx, env, domain.LogConfig{
 		Stdout: domain.LogDestStdout,
 		Stderr: domain.LogDestStderr,
@@ -103,7 +114,7 @@ func (h *ProcessHandle) Start(env []string) error {
 // watchCancel interrupts the process on context cancellation. A process that
 // ignores the signal is left to the orchestrator's drain timeout or to exit on
 // its own; this path never escalates to SIGKILL.
-func (h *ProcessHandle) watchCancel() {
+func (h *SpawnedProcess) watchCancel() {
 	defer close(h.cancelDone)
 	select {
 	case <-h.ctx.Done():
@@ -113,7 +124,7 @@ func (h *ProcessHandle) watchCancel() {
 }
 
 // Wait blocks until the process exits and returns its exit code.
-func (h *ProcessHandle) Wait() (int, error) {
+func (h *SpawnedProcess) Wait() (int, error) {
 	code, err := h.repo.Wait()
 	if h.cancelDone != nil {
 		<-h.cancelDone
@@ -122,7 +133,7 @@ func (h *ProcessHandle) Wait() (int, error) {
 }
 
 // Signal sends a signal to the process by name (SIGTERM, SIGINT, SIGKILL...).
-func (h *ProcessHandle) Signal(name string) error {
+func (h *SpawnedProcess) Signal(name string) error {
 	sig, ok := parseSignal(name)
 	if !ok {
 		return nil
@@ -131,12 +142,12 @@ func (h *ProcessHandle) Signal(name string) error {
 }
 
 // Kill force-terminates the spawn.
-func (h *ProcessHandle) Kill() error {
+func (h *SpawnedProcess) Kill() error {
 	return h.repo.Kill()
 }
 
 // PID returns the running process's PID, or 0 if not started.
-func (h *ProcessHandle) PID() int {
+func (h *SpawnedProcess) PID() int {
 	return h.repo.PID()
 }
 

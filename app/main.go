@@ -32,10 +32,8 @@ import (
 	"github.com/supanadit/ezx/pkg/exit"
 	"github.com/supanadit/ezx/pkg/logging"
 	"github.com/supanadit/ezx/pkg/scriptengine"
-	"github.com/supanadit/ezx/rotator"
 	"github.com/supanadit/ezx/route"
 	"github.com/supanadit/ezx/runtime"
-	"github.com/supanadit/ezx/spawn"
 )
 
 func main() {
@@ -188,7 +186,7 @@ func registerRootCmd(rootCmd *cobra.Command, lc fx.Lifecycle) {
 // provideProcessFactory provides the per-node process factory used by the
 // orchestrator.
 func provideProcessFactory(reaper *posix.Reaper) orchestrator.ProcessFactory {
-	return func(node domain.ProcessNode) spawn.ProcessRepository {
+	return func(node domain.ProcessNode) orchestrator.ProcessRepository {
 		return posix.NewProcessRepository(node, reaper)
 	}
 }
@@ -196,15 +194,15 @@ func provideProcessFactory(reaper *posix.Reaper) orchestrator.ProcessFactory {
 // provideScriptFactory provides the same per-node process factory typed for
 // the script delivery, whose ProcessFactory is a distinct named type.
 func provideScriptFactory(reaper *posix.Reaper) script.ProcessFactory {
-	return func(node domain.ProcessNode) spawn.ProcessRepository {
+	return func(node domain.ProcessNode) script.ProcessHandle {
 		return posix.NewProcessRepository(node, reaper)
 	}
 }
 
 // provideRotatorFactory provides the per-node app-owned log rotator used by the
 // orchestrator for nodes that set logRotate.
-func provideRotatorFactory(log logging.Logger) rotator.Factory {
-	return func() rotator.Rotator { return posix.NewRotator(log) }
+func provideRotatorFactory(log logging.Logger) orchestrator.RotatorFactory {
+	return func() orchestrator.Rotator { return posix.NewRotator(log) }
 }
 
 // provideOrchestratorDeps satisfies the supervisor's driven-side ports with the
@@ -226,7 +224,7 @@ func provideChainService() script.ChainService { return chain.NewService() }
 // wireLogRotator installs the rotation factory on the supervisor. It is a
 // setter (not a constructor parameter) so existing construction sites are
 // unaffected when a node does not use logRotate.
-func wireLogRotator(s *orchestrator.Service, f rotator.Factory) {
+func wireLogRotator(s *orchestrator.Service, f orchestrator.RotatorFactory) {
 	s.SetRotator(f)
 }
 

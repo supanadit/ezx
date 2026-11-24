@@ -11,13 +11,12 @@ import (
 
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/internal/repository/posix"
-	"github.com/supanadit/ezx/spawn"
 )
 
 // realProcFactory returns a local-OS process repository for tests that need
 // to actually run a command.
 func realProcFactory() ProcessFactory {
-	return func(node domain.ProcessNode) spawn.ProcessRepository {
+	return func(node domain.ProcessNode) ProcessHandle {
 		return posix.NewProcessRepository(node, nil)
 	}
 }
