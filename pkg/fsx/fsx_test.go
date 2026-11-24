@@ -1,4 +1,4 @@
-package repository
+package fsx
 
 import (
 	"os"

@@ -16,12 +16,15 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/supanadit/ezx/archive"
 	"github.com/supanadit/ezx/chain"
 	"github.com/supanadit/ezx/crypto"
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/env"
+	"github.com/supanadit/ezx/filesystem"
 	"github.com/supanadit/ezx/internal/repository/posix"
 	"github.com/supanadit/ezx/internal/script"
+	"github.com/supanadit/ezx/net"
 	"github.com/supanadit/ezx/orchestrator"
 	"github.com/supanadit/ezx/pkg/logging"
 	"github.com/supanadit/ezx/pkg/scriptengine"
@@ -50,6 +53,9 @@ func registerTestHostModule(d testHostDeps) {
 			Env:          env.NewService(),
 			Crypto:       crypto.NewService(),
 			Route:        route.NewService(router, b.Invoker()),
+			Net:          net.NewService(ctx),
+			Archive:      archive.NewService(),
+			Filesystem:   filesystem.NewService(),
 			Log:          log,
 			Proc:         factory,
 			Execer:       adapter,
@@ -1330,6 +1336,9 @@ func TestParallelNodeCallbacksAreSerialized(t *testing.T) {
 			Env:          env.NewService(),
 			Crypto:       crypto.NewService(),
 			Route:        route.NewService(nil, b.Invoker()),
+			Net:          net.NewService(context.Background()),
+			Archive:      archive.NewService(),
+			Filesystem:   filesystem.NewService(),
 			Log:          log,
 			Proc:         factory,
 			Chain:        orch,

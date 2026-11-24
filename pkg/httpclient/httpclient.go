@@ -1,4 +1,6 @@
-package repository
+// Package httpclient performs HTTP requests and downloads with redirect,
+// header, status and checksum control. It uses the Go standard library only.
+package httpclient
 
 import (
 	"bytes"
@@ -42,8 +44,8 @@ type HTTPOptions struct {
 	// ExpectStatus, when non-empty, restricts acceptable status codes. When
 	// empty, any 2xx is acceptable.
 	ExpectStatus []int
-	// Accept is the set of status codes that should NOT be treated as an
-	// error even when outside ExpectStatus... (kept simple: Check only).
+	// Check, when true, turns an unacceptable status into an error (curl -f).
+	Check bool
 }
 
 // HTTPResult is the script-visible response of an HTTP request.
@@ -62,8 +64,8 @@ type HTTPResult struct {
 
 // HTTPRequest performs a single HTTP request. It returns the response with the
 // body fully read. An error is returned for transport failures (network, TLS,
-// timeout) and, when Check is set, for unacceptable status codes.
-func HTTPRequest(ctx context.Context, opts HTTPOptions, check bool) (*HTTPResult, error) {
+// timeout) and, when opts.Check is set, for unacceptable status codes.
+func HTTPRequest(ctx context.Context, opts HTTPOptions) (*HTTPResult, error) {
 	method := strings.ToUpper(opts.Method)
 	if method == "" {
 		method = http.MethodGet
@@ -150,7 +152,7 @@ func HTTPRequest(ctx context.Context, opts HTTPOptions, check bool) (*HTTPResult
 		Headers:    headers,
 		Body:       string(data),
 	}
-	if check && !statusOK {
+	if opts.Check && !statusOK {
 		return res, fmt.Errorf("http %s %s: unexpected status %d (want %v)", method, u.String(), resp.StatusCode, expectStatusString(opts.ExpectStatus))
 	}
 	return res, nil

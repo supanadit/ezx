@@ -12,8 +12,8 @@ import (
 	"strings"
 
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/internal/repository"
 	"github.com/supanadit/ezx/pkg/env"
+	"github.com/supanadit/ezx/pkg/fsx"
 )
 
 // envSource represents a resolved value source for an operation execution.
@@ -117,7 +117,7 @@ func applyPermissionAndOwner(target string, permission os.FileMode, owner string
 		}
 	}
 	if owner != "" {
-		if err := repository.Chown(target, owner); err != nil {
+		if err := fsx.Chown(target, owner); err != nil {
 			return err
 		}
 	}
@@ -148,7 +148,7 @@ func applyOperation(op domain.FileOperation, target string, permission os.FileMo
 				}
 			}
 			if owner != "" {
-				if err := repository.Chown(opTarget, owner); err != nil {
+				if err := fsx.Chown(opTarget, owner); err != nil {
 					return err
 				}
 			}

@@ -1,4 +1,4 @@
-package repository
+package httpclient
 
 import (
 	"context"
@@ -29,7 +29,7 @@ func TestHTTPRequestGet(t *testing.T) {
 		Method:  "GET",
 		Query:   map[string]string{"a": "1"},
 		Headers: map[string]string{"X-Test": "yes"},
-	}, false)
+	})
 	if err != nil {
 		t.Fatalf("HTTPRequest: %v", err)
 	}
@@ -55,7 +55,7 @@ func TestHTTPRequestJSONAndCheck(t *testing.T) {
 		URL:    srv.URL,
 		Method: "POST",
 		JSON:   map[string]any{"k": "v"},
-	}, true)
+	})
 	if err != nil {
 		t.Fatalf("HTTPRequest: %v", err)
 	}
@@ -70,11 +70,11 @@ func TestHTTPRequestCheckFailsOnUnexpectedStatus(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if _, err := HTTPRequest(context.Background(), HTTPOptions{URL: srv.URL}, true); err == nil {
+	if _, err := HTTPRequest(context.Background(), HTTPOptions{URL: srv.URL, Check: true}); err == nil {
 		t.Fatal("expected error for 500 with check=true")
 	}
 	// check=false: 500 is reported, not thrown.
-	res, err := HTTPRequest(context.Background(), HTTPOptions{URL: srv.URL}, false)
+	res, err := HTTPRequest(context.Background(), HTTPOptions{URL: srv.URL})
 	if err != nil {
 		t.Fatalf("HTTPRequest: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestHTTPRequestFollowRedirects(t *testing.T) {
 	res, err := HTTPRequest(context.Background(), HTTPOptions{
 		URL:             srv.URL + "/hop",
 		FollowRedirects: true,
-	}, false)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestHTTPRequestFollowRedirects(t *testing.T) {
 	res, err = HTTPRequest(context.Background(), HTTPOptions{
 		URL:             srv.URL + "/hop",
 		FollowRedirects: false,
-	}, false)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

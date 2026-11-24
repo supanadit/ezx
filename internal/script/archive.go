@@ -7,16 +7,20 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/supanadit/ezx/internal/repository"
+	"github.com/supanadit/ezx/pkg/archive"
 )
 
-// ArchiveModule exposes ezx.archive.
-type ArchiveModule struct{}
-
-// NewArchiveModule returns an ArchiveModule.
-func NewArchiveModule() *ArchiveModule {
-	return &ArchiveModule{}
+// ArchiveService is the consumer-owned port for archive work (R10).
+type ArchiveService interface {
+	Extract(path, dest string, opts archive.ExtractOptions) error
+	Create(path string, sources []archive.ArchiveSource, opts archive.CreateOptions) error
 }
+
+// ArchiveModule exposes ezx.archive.
+type ArchiveModule struct{ svc ArchiveService }
+
+// NewArchiveModule returns an ArchiveModule backed by the given archive port.
+func NewArchiveModule(svc ArchiveService) *ArchiveModule { return &ArchiveModule{svc: svc} }
 
 // extractOpts holds options for archive.extract.
 type extractOpts struct {
@@ -32,12 +36,12 @@ type extractOpts struct {
 // the filename extension (.tar, .tar.gz/.tgz, .zip, .gz).
 // Entries escaping dest are rejected.
 func (m *ArchiveModule) Extract(path, dest string, opts ...extractOpts) error {
-	eo := repository.ExtractOptions{}
+	eo := archive.ExtractOptions{}
 	if len(opts) > 0 {
 		eo.Mode = os.FileMode(opts[0].Mode)
 		eo.StripComponents = opts[0].StripComponents
 	}
-	return repository.ArchiveExtract(path, dest, eo)
+	return m.svc.Extract(path, dest, eo)
 }
 
 // archiveSource is one entry added by archive.create: { source, dest }.
@@ -59,24 +63,24 @@ type createOpts struct {
 // { source, dest } for an explicit entry name. Format is detected from the
 // destination extension (.tar, .tar.gz/.tgz, .zip).
 func (m *ArchiveModule) Create(path string, entries []any, opts ...createOpts) error {
-	co := repository.CreateOptions{}
+	co := archive.CreateOptions{}
 	if len(opts) > 0 {
 		co.BaseDir = opts[0].BaseDir
 	}
-	sources := make([]repository.ArchiveSource, 0, len(entries))
+	sources := make([]archive.ArchiveSource, 0, len(entries))
 	for i, e := range entries {
 		switch v := e.(type) {
 		case string:
-			sources = append(sources, repository.ArchiveSource{Source: v})
+			sources = append(sources, archive.ArchiveSource{Source: v})
 		case archiveSource:
-			sources = append(sources, repository.ArchiveSource{Source: v.Source, Dest: v.Dest})
+			sources = append(sources, archive.ArchiveSource{Source: v.Source, Dest: v.Dest})
 		case map[string]any:
 			src, _ := v["source"].(string)
 			dst, _ := v["dest"].(string)
-			sources = append(sources, repository.ArchiveSource{Source: src, Dest: dst})
+			sources = append(sources, archive.ArchiveSource{Source: src, Dest: dst})
 		default:
 			return fmt.Errorf("archive.create: entry %d must be a path string or { source, dest }", i)
 		}
 	}
-	return repository.ArchiveCreate(path, sources, co)
+	return m.svc.Create(path, sources, co)
 }

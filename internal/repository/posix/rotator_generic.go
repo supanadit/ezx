@@ -7,6 +7,7 @@ import (
 
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/internal/repository"
+	"github.com/supanadit/ezx/pkg/fsx"
 	"github.com/supanadit/ezx/rotator"
 )
 
@@ -42,7 +43,7 @@ func (r *Rotator) matches(cfg domain.LogRotateConfig) []matchedFile {
 	seen := map[string]bool{}
 	var out []matchedFile
 	for _, e := range entries {
-		glob, err := repository.Glob(e.Include)
+		glob, err := fsx.Glob(e.Include)
 		if err != nil {
 			r.log.Warn("logRotate: bad include pattern %q: %v", e.Include, err)
 			continue

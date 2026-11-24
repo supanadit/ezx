@@ -21,6 +21,12 @@ type Deps struct {
 	Crypto CryptoService
 	// Route registers user-defined HTTP routes for ezx.api.
 	Route RouteService
+	// Net performs outbound HTTP work for ezx.net.
+	Net NetService
+	// Archive creates and extracts archives for ezx.archive.
+	Archive ArchiveService
+	// Filesystem performs filesystem work for ezx.fs.
+	Filesystem FilesystemService
 	// Log is the structured logger exposed as ezx.log.
 	Log logging.Logger
 	// Proc spawns per-node process handles for ezx.process.
@@ -81,9 +87,9 @@ func NewEzxModule(d Deps) *EzxModule {
 		Process:   NewProcessModule(processModuleDeps{ctx: d.Ctx, factory: d.Proc, execer: d.Execer, inv: d.Callbacks, gate: d.Gate}),
 		Log:       NewLogModule(d.Log),
 		Chain:     NewChainModule(d.Ctx, d.Chain, d.Gate, d.ChainService),
-		FS:        NewFSModule(),
-		Net:       NewNetModule(d.Ctx),
-		Archive:   NewArchiveModule(),
+		FS:        NewFSModule(d.Filesystem),
+		Net:       NewNetModule(d.Net),
+		Archive:   NewArchiveModule(d.Archive),
 		Health:    NewHealthModule(d.Ready),
 		Probe:     NewProbeModule(d.Ctx, d.Probes),
 		Scheduler: NewSchedulerModule(d.Sched, d.Callbacks),

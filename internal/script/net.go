@@ -1,28 +1,28 @@
 // net.go — ezx.net: a native HTTP client (curl/wget replacement). It performs
 // full HTTP requests and downloads with timeout, redirect control, header and
 // query support, JSON bodies, and optional SHA-256 verification — no curl, no
-// wget, no shell. Implemented entirely with the Go standard library.
+// wget, no shell.
 package script
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"time"
 
-	"github.com/supanadit/ezx/internal/repository"
+	"github.com/supanadit/ezx/pkg/httpclient"
 )
 
-// NetModule exposes ezx.net.
-type NetModule struct {
-	ctx context.Context
+// NetService is the consumer-owned port for outbound HTTP work (R10).
+type NetService interface {
+	Request(opts httpclient.HTTPOptions) (*httpclient.HTTPResult, error)
+	Download(url, dest string, opts httpclient.DownloadOptions) (int64, string, error)
 }
 
-// NewNetModule returns a NetModule using the given context (interrupts
-// in-flight requests when the app shuts down).
-func NewNetModule(ctx context.Context) *NetModule {
-	return &NetModule{ctx: ctx}
-}
+// NetModule exposes ezx.net.
+type NetModule struct{ svc NetService }
+
+// NewNetModule returns a NetModule backed by the given net port.
+func NewNetModule(svc NetService) *NetModule { return &NetModule{svc: svc} }
 
 // httpOpts mirrors the options accepted by net.http.
 type httpOpts struct {
@@ -50,13 +50,12 @@ type httpOpts struct {
 
 // HTTP performs a single HTTP request and returns
 // { ok, status, statusText, headers, body }. Transport failures throw. With
-// Check true (or CheckStatusCode), an unacceptable status also throws — the
-// curl -f equivalent.
+// Check true, an unacceptable status also throws — the curl -f equivalent.
 func (m *NetModule) HTTP(opts httpOpts) (map[string]any, error) {
 	if opts.URL == "" {
 		return nil, fmt.Errorf("net.http requires url")
 	}
-	ro := repository.HTTPOptions{
+	ro := httpclient.HTTPOptions{
 		URL:          opts.URL,
 		Method:       opts.Method,
 		Headers:      opts.Headers,
@@ -65,16 +64,14 @@ func (m *NetModule) HTTP(opts httpOpts) (map[string]any, error) {
 		JSON:         opts.JSON,
 		Timeout:      time.Duration(opts.Timeout),
 		ExpectStatus: opts.ExpectStatus,
-	}
-	if opts.Timeout <= 0 {
-		ro.Timeout = 30 * time.Second
+		Check:        opts.Check,
 	}
 	if opts.FollowRedirects != nil {
 		ro.FollowRedirects = *opts.FollowRedirects
 	} else {
 		ro.FollowRedirects = true
 	}
-	res, err := repository.HTTPRequest(m.ctx, ro, opts.Check)
+	res, err := m.svc.Request(ro)
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +106,7 @@ func (m *NetModule) Download(url, dest string, opts ...downloadOpts) (map[string
 	if url == "" || dest == "" {
 		return nil, fmt.Errorf("net.download requires url and dest")
 	}
-	do := repository.DownloadOptions{Overwrite: true}
+	do := httpclient.DownloadOptions{Overwrite: true}
 	if len(opts) > 0 {
 		if opts[0].Timeout > 0 {
 			do.Timeout = time.Duration(opts[0].Timeout)
@@ -123,7 +120,7 @@ func (m *NetModule) Download(url, dest string, opts ...downloadOpts) (map[string
 		do.VerifySha256 = opts[0].VerifySha256
 		do.Headers = opts[0].Headers
 	}
-	n, digest, err := repository.Download(m.ctx, url, dest, do)
+	n, digest, err := m.svc.Download(url, dest, do)
 	if err != nil {
 		return nil, err
 	}

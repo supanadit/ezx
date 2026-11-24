@@ -14,10 +14,12 @@ import (
 	"github.com/spf13/cobra"
 	"go.uber.org/fx"
 
+	"github.com/supanadit/ezx/archive"
 	"github.com/supanadit/ezx/chain"
 	"github.com/supanadit/ezx/crypto"
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/env"
+	"github.com/supanadit/ezx/filesystem"
 	"github.com/supanadit/ezx/health"
 	"github.com/supanadit/ezx/internal/repository/posix"
 	jsengine "github.com/supanadit/ezx/internal/repository/sobek"
@@ -25,6 +27,7 @@ import (
 	"github.com/supanadit/ezx/internal/script"
 	"github.com/supanadit/ezx/internal/terminal"
 	"github.com/supanadit/ezx/logger"
+	ezxnet "github.com/supanadit/ezx/net"
 	"github.com/supanadit/ezx/orchestrator"
 	"github.com/supanadit/ezx/pkg/exit"
 	"github.com/supanadit/ezx/pkg/logging"
@@ -246,6 +249,9 @@ func registerHostModules(
 			Env:          envSvc,
 			Crypto:       crypto.NewService(),
 			Route:        route.NewService(e, b.Invoker()),
+			Net:          ezxnet.NewService(ctx),
+			Archive:      archive.NewService(),
+			Filesystem:   filesystem.NewService(),
 			Log:          log,
 			Proc:         factory,
 			Execer:       adapter,

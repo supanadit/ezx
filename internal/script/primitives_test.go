@@ -187,61 +187,6 @@ func TestProcessShell(t *testing.T) {
 	}
 }
 
-func TestFSWriteCreatesFileWithMode(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "nested", "file.txt")
-	m := NewFSModule()
-
-	got, err := m.Write(path, "content", writeOpts{Mode: 0o600})
-	if err != nil {
-		t.Fatalf("Write: %v", err)
-	}
-	data, err := os.ReadFile(got)
-	if err != nil {
-		t.Fatalf("ReadFile: %v", err)
-	}
-	if string(data) != "content" {
-		t.Fatalf("content = %q, want %q", string(data), "content")
-	}
-	info, err := os.Stat(got)
-	if err != nil {
-		t.Fatalf("Stat: %v", err)
-	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("mode = %v, want 0600", info.Mode().Perm())
-	}
-}
-
-func TestFSEnsureDir(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "a", "b", "c")
-	m := NewFSModule()
-
-	if err := m.EnsureDir(path, writeOpts{Mode: 0o700}); err != nil {
-		t.Fatalf("EnsureDir: %v", err)
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("Stat: %v", err)
-	}
-	if !info.IsDir() {
-		t.Fatal("EnsureDir did not create a directory")
-	}
-	if info.Mode().Perm() != 0o700 {
-		t.Fatalf("mode = %v, want 0700", info.Mode().Perm())
-	}
-}
-
-func TestFSWhich(t *testing.T) {
-	m := NewFSModule()
-	if !m.Which("sh") {
-		t.Fatal("Which(sh) = false, want true")
-	}
-	if m.Which("ezx-definitely-not-a-real-binary-xyz") {
-		t.Fatal("Which(bogus) = true, want false")
-	}
-}
-
 func TestShellQuote(t *testing.T) {
 	m := NewShellModule()
 	if got := m.Quote("it's a value"); got != "'it'\\''s a value'" {

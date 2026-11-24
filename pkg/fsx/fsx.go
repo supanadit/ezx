@@ -1,4 +1,6 @@
-package repository
+// Package fsx provides filesystem operations and tree copying using the Go
+// standard library.
+package fsx
 
 import (
 	"os"

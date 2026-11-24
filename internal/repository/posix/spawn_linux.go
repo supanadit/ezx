@@ -11,8 +11,8 @@ import (
 	"syscall"
 
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/internal/repository"
 	"github.com/supanadit/ezx/pkg/env"
+	"github.com/supanadit/ezx/pkg/fsx"
 )
 
 // ExecErr wraps an exec failure with the requested binary path so the operator
@@ -173,12 +173,12 @@ func SetProcessGroupLeader(cmd *exec.Cmd) {
 }
 
 func resolveCred(user, group string) (uid, gid int, err error) {
-	uid, err = repository.ResolveUID(user)
+	uid, err = fsx.ResolveUID(user)
 	if err != nil {
 		return 0, 0, fmt.Errorf("resolve user %q: %w", user, err)
 	}
 	if group != "" {
-		gid, err = repository.ResolveGID(group)
+		gid, err = fsx.ResolveGID(group)
 		if err != nil {
 			return 0, 0, fmt.Errorf("resolve group %q: %w", group, err)
 		}
