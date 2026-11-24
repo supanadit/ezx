@@ -1,4 +1,4 @@
-// Package process defines the Port for managing a single OS process. A
+// Package spawn defines the Port for managing a single OS process. A
 // ProcessRepository is both a factory for a specific ProcessNode and the handle
 // to that process once started — mirroring os/exec.Cmd (construct, Start, then
 // Wait/Signal/Kill). The tree-walk and lifecycle orchestration that composes

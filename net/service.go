@@ -6,7 +6,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/supanadit/ezx/pkg/httpclient"
+	"github.com/supanadit/ezx/pkg/fetch"
 )
 
 // Service performs outbound HTTP work. Context cancellation interrupts
@@ -19,14 +19,14 @@ type Service struct {
 func NewService(ctx context.Context) *Service { return &Service{ctx: ctx} }
 
 // Request performs a single HTTP request and returns the response.
-func (s *Service) Request(opts httpclient.HTTPOptions) (*httpclient.HTTPResult, error) {
+func (s *Service) Request(opts fetch.HTTPOptions) (*fetch.HTTPResult, error) {
 	if opts.Timeout <= 0 {
 		opts.Timeout = 30 * time.Second
 	}
-	return httpclient.HTTPRequest(s.ctx, opts)
+	return fetch.HTTPRequest(s.ctx, opts)
 }
 
 // Download fetches url into dest, streaming to disk.
-func (s *Service) Download(url, dest string, opts httpclient.DownloadOptions) (int64, string, error) {
-	return httpclient.Download(s.ctx, url, dest, opts)
+func (s *Service) Download(url, dest string, opts fetch.DownloadOptions) (int64, string, error) {
+	return fetch.Download(s.ctx, url, dest, opts)
 }

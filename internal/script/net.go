@@ -9,13 +9,13 @@ import (
 	"os"
 	"time"
 
-	"github.com/supanadit/ezx/pkg/httpclient"
+	"github.com/supanadit/ezx/pkg/fetch"
 )
 
 // NetService is the consumer-owned port for outbound HTTP work (R10).
 type NetService interface {
-	Request(opts httpclient.HTTPOptions) (*httpclient.HTTPResult, error)
-	Download(url, dest string, opts httpclient.DownloadOptions) (int64, string, error)
+	Request(opts fetch.HTTPOptions) (*fetch.HTTPResult, error)
+	Download(url, dest string, opts fetch.DownloadOptions) (int64, string, error)
 }
 
 // NetModule exposes ezx.net.
@@ -55,7 +55,7 @@ func (m *NetModule) HTTP(opts httpOpts) (map[string]any, error) {
 	if opts.URL == "" {
 		return nil, fmt.Errorf("net.http requires url")
 	}
-	ro := httpclient.HTTPOptions{
+	ro := fetch.HTTPOptions{
 		URL:          opts.URL,
 		Method:       opts.Method,
 		Headers:      opts.Headers,
@@ -106,7 +106,7 @@ func (m *NetModule) Download(url, dest string, opts ...downloadOpts) (map[string
 	if url == "" || dest == "" {
 		return nil, fmt.Errorf("net.download requires url and dest")
 	}
-	do := httpclient.DownloadOptions{Overwrite: true}
+	do := fetch.DownloadOptions{Overwrite: true}
 	if len(opts) > 0 {
 		if opts[0].Timeout > 0 {
 			do.Timeout = time.Duration(opts[0].Timeout)

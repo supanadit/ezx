@@ -1,6 +1,6 @@
-// Package httpclient performs HTTP requests and downloads with redirect,
+// Package fetch performs HTTP requests and downloads with redirect,
 // header, status and checksum control. It uses the Go standard library only.
-package httpclient
+package fetch
 
 import (
 	"bytes"
