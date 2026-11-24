@@ -13,18 +13,18 @@ import (
 	esbuild "github.com/evanw/esbuild/pkg/api"
 	"github.com/grafana/sobek"
 	"github.com/ohayocorp/sobek_nodejs/require"
-	"github.com/supanadit/ezx/runtime"
+	"github.com/supanadit/ezx/pkg/scriptengine"
 )
 
-// Engine implements the runtime.Engine Port using sobek. It binds host modules
+// Engine implements the scriptengine.Engine Port using sobek. It binds host modules
 // from the registry into each fresh JS runtime and exposes callback support
-// to them via runtime.Binder.
+// to them via scriptengine.Binder.
 type Engine struct {
-	registry *runtime.Registry
+	registry *scriptengine.Registry
 }
 
 // NewEngine returns an Engine backed by the given module registry.
-func NewEngine(registry *runtime.Registry) *Engine {
+func NewEngine(registry *scriptengine.Registry) *Engine {
 	return &Engine{registry: registry}
 }
 
@@ -82,7 +82,7 @@ func (e *Engine) RunString(ctx context.Context, source string) error {
 	return e.runSource(ctx, "", source)
 }
 
-// vmBinder is the runtime.Binder implementation handed to ModuleLoaders while
+// vmBinder is the scriptengine.Binder implementation handed to ModuleLoaders while
 // host modules are bound into a fresh VM. gate is shared by every binder of
 // that VM, so all callback paths (lifecycle callbacks, scheduler ticks, HTTP
 // routes, streaming handlers) serialize through one gate.
@@ -92,20 +92,20 @@ type vmBinder struct {
 }
 
 // Invoker returns a callback invoker bound to this VM.
-func (b vmBinder) Invoker() runtime.Invoker { return b.gate }
+func (b vmBinder) Invoker() scriptengine.Invoker { return b.gate }
 
 // Gate returns the script-entry gate bound to this VM. Host modules park
 // through it around blocking calls so callbacks can be admitted safely.
-func (b vmBinder) Gate() runtime.Gate { return b.gate }
+func (b vmBinder) Gate() scriptengine.Gate { return b.gate }
 
-// vmGate is the sobek adapter's runtime.Gate. It is the single point that
+// vmGate is the sobek adapter's scriptengine.Gate. It is the single point that
 // decides whether a callback may enter the VM right now:
 //
 //   - parked: the script goroutine is suspended inside a blocking host call
 //     (chain.run's event router, a one-shot process run, a probe poll), which
 //     is exactly when lifecycle and scheduler callbacks fire.
 //   - running: the script frame is live — a callback must not enter; Call
-//     returns runtime.ErrNotParked and the caller skips it.
+//     returns scriptengine.ErrNotParked and the caller skips it.
 //
 // entry serializes admitted callbacks so two node goroutines exiting at the
 // same instant cannot be inside the VM together. Entry is deliberately
@@ -176,12 +176,12 @@ func (g *vmGate) Parked() <-chan struct{} {
 	return ch
 }
 
-// Call invokes fn inside the VM. It refuses with runtime.ErrNotParked when the
+// Call invokes fn inside the VM. It refuses with scriptengine.ErrNotParked when the
 // script is not parked (entering then would race a live script frame), and
 // otherwise serializes with any other callback.
 func (g *vmGate) Call(fn any, args ...any) (any, error) {
 	if !g.isParked() {
-		return nil, runtime.ErrNotParked
+		return nil, scriptengine.ErrNotParked
 	}
 	g.entry.Lock()
 	defer g.entry.Unlock()
@@ -189,25 +189,25 @@ func (g *vmGate) Call(fn any, args ...any) (any, error) {
 	// Re-check after waiting for the entry lock: Unpark may have resumed the
 	// script in the meantime, in which case the VM must not be entered.
 	if !g.isParked() {
-		return nil, runtime.ErrNotParked
+		return nil, scriptengine.ErrNotParked
 	}
 	return g.enter(fn, args...)
 }
 
-// TryCall is the non-blocking variant of Call: it returns runtime.ErrNotParked
+// TryCall is the non-blocking variant of Call: it returns scriptengine.ErrNotParked
 // when the script is not parked or another callback is currently inside the
 // VM, instead of waiting. Best-effort deliveries (process.run's onStdout/
 // onStderr lines) use it so they never block or re-enter the VM.
 func (g *vmGate) TryCall(fn any, args ...any) (any, error) {
 	if !g.isParked() {
-		return nil, runtime.ErrNotParked
+		return nil, scriptengine.ErrNotParked
 	}
 	if !g.entry.TryLock() {
-		return nil, runtime.ErrNotParked
+		return nil, scriptengine.ErrNotParked
 	}
 	defer g.entry.Unlock()
 	if !g.isParked() {
-		return nil, runtime.ErrNotParked
+		return nil, scriptengine.ErrNotParked
 	}
 	return g.enter(fn, args...)
 }
@@ -309,7 +309,7 @@ func invoke(vm *sobek.Runtime, fn any, args ...any) (any, error) {
 // runSource executes the given source on a fresh sobek runtime with the given
 // program name, registering the host modules and wiring context cancellation.
 // The VM starts in the running state: callbacks are admitted only while the
-// script parks inside a blocking host call (see runtime.Gate).
+// script parks inside a blocking host call (see scriptengine.Gate).
 func (e *Engine) runSource(ctx context.Context, name, source string) error {
 	vm := sobek.New()
 	vm.SetFieldNameMapper(newFieldNameMapper())

@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/supanadit/ezx/internal/repository"
+	"github.com/supanadit/ezx/pkg/env"
 )
 
 // ConfigModule exposes ezx.config: a format-agnostic config-file builder for
@@ -431,7 +431,7 @@ func asString(v any) string {
 
 // EnvGet reads an environment variable, returning "" when unset/empty.
 func EnvGet(name string) string {
-	return repository.Get(os.Environ(), name, "")
+	return env.Get(os.Environ(), name, "")
 }
 
 // commentLines flattens a comment spec (string or []string) into lines.

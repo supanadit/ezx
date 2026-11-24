@@ -6,7 +6,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 
-	"github.com/supanadit/ezx/runtime"
+	"github.com/supanadit/ezx/pkg/scriptengine"
 )
 
 // ErrNoAPIServer is returned when a script registers an API route but no HTTP
@@ -27,7 +27,7 @@ var ErrNoCallbacks = errors.New("ezx.api requires a scripting engine with callba
 //
 // The handler's return value is JSON-encoded into the response. Handlers are
 // opaque values — this module is scripting-language agnostic and delegates
-// invocation to the runtime.Invoker provided by the active engine adapter.
+// invocation to the scriptengine.Invoker provided by the active engine adapter.
 //
 // Concurrency note: handlers run on HTTP goroutines. They are safe here
 // because the bootstrap script blocks in chain.run (Go supervision, no script
@@ -36,14 +36,14 @@ var ErrNoCallbacks = errors.New("ezx.api requires a scripting engine with callba
 // handler.
 type ApiModule struct {
 	e   *echo.Echo
-	inv runtime.Invoker
+	inv scriptengine.Invoker
 }
 
 // NewApiModule returns an ApiModule bound to the given router and callback
 // invoker. A nil router means no HTTP server is configured; route
 // registration returns ErrNoAPIServer. A nil invoker means the engine cannot
 // call back into scripts; route registration returns ErrNoCallbacks.
-func NewApiModule(e *echo.Echo, inv runtime.Invoker) *ApiModule {
+func NewApiModule(e *echo.Echo, inv scriptengine.Invoker) *ApiModule {
 	return &ApiModule{e: e, inv: inv}
 }
 

@@ -1,9 +1,9 @@
-package script
+package env
 
 import "testing"
 
 func TestEnvIsTruthyDefault(t *testing.T) {
-	m := NewEnvModule()
+	m := NewService()
 
 	// Default-true when unset.
 	if !m.IsTruthy("EZX_TEST_UNSET", "true") {

@@ -1,4 +1,5 @@
-package repository
+// Package cron parses and evaluates 5-field cron expressions.
+package cron
 
 import (
 	"fmt"

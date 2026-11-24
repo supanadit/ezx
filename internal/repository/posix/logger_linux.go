@@ -12,6 +12,7 @@ import (
 
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/internal/repository"
+	"github.com/supanadit/ezx/pkg/env"
 )
 
 // ExecErr wraps an exec failure with the requested binary path so the operator
@@ -37,7 +38,7 @@ func (e *ExecErr) Unwrap() error { return e.Err }
 // with the process's additive Environment entries appended last so they
 // override any inherited or filtered values.
 func BuildProcessEnv(parentEnv []string, p domain.Process) ([]string, error) {
-	base, err := repository.Filter(parentEnv, p.FilterEnv, p.FilterEnvPattern)
+	base, err := env.Filter(parentEnv, p.FilterEnv, p.FilterEnvPattern)
 	if err != nil {
 		return nil, err
 	}

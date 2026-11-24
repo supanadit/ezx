@@ -9,10 +9,10 @@ import (
 
 	"github.com/labstack/echo/v4"
 
-	"github.com/supanadit/ezx/runtime"
+	"github.com/supanadit/ezx/pkg/scriptengine"
 )
 
-// fakeInvoker is a technology-free runtime.Invoker: the "script function" is
+// fakeInvoker is a technology-free scriptengine.Invoker: the "script function" is
 // a Go func() (any, error). It proves delivery code needs no engine type.
 type fakeInvoker struct{}
 
@@ -95,5 +95,5 @@ func TestApiModuleDuplicateRoute(t *testing.T) {
 	}
 }
 
-// compile-time check that runtime.Invoker is satisfied by the fake.
-var _ runtime.Invoker = fakeInvoker{}
+// compile-time check that scriptengine.Invoker is satisfied by the fake.
+var _ scriptengine.Invoker = fakeInvoker{}

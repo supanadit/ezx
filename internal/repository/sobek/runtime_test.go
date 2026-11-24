@@ -21,14 +21,14 @@ import (
 	"github.com/supanadit/ezx/internal/script"
 	"github.com/supanadit/ezx/logger"
 	"github.com/supanadit/ezx/orchestrator"
-	"github.com/supanadit/ezx/runtime"
+	"github.com/supanadit/ezx/pkg/scriptengine"
 	"github.com/supanadit/ezx/spawn"
 )
 
 // registerTestHostModule wires the aggregate ezx host module into reg using
 // the new Deps API; b.Invoker() provides callback support to ezx.api.
 type testHostDeps struct {
-	reg     *runtime.Registry
+	reg     *scriptengine.Registry
 	ctx     context.Context
 	log     logger.Logger
 	factory script.ProcessFactory
@@ -39,7 +39,7 @@ type testHostDeps struct {
 func registerTestHostModule(d testHostDeps) {
 	reg, ctx, log, factory, orch, router := d.reg, d.ctx, d.log, d.factory, d.orch, d.router
 	adapter := posix.NewAdapter()
-	reg.Register("ezx", func(b runtime.Binder) any {
+	reg.Register("ezx", func(b scriptengine.Binder) any {
 		return script.NewEzxModule(script.Deps{
 			Ctx:          ctx,
 			Log:          log,
@@ -61,7 +61,7 @@ func registerTestHostModule(d testHostDeps) {
 // capturing logger, for exercising host APIs from JS.
 func buildTestEngine(t *testing.T) (*Engine, *bytes.Buffer) {
 	t.Helper()
-	reg := runtime.NewRegistry()
+	reg := scriptengine.NewRegistry()
 	var buf bytes.Buffer
 	log := posix.NewLogger()
 	log.SetOutput(&buf)
@@ -158,7 +158,7 @@ func buildTestEngineWithRouter(t *testing.T, router *echo.Echo) (*Engine, *bytes
 // instead of waiting them out.
 func buildTestEngineWithRouterCtx(t *testing.T, ctx context.Context, router *echo.Echo) (*Engine, *bytes.Buffer) {
 	t.Helper()
-	reg := runtime.NewRegistry()
+	reg := scriptengine.NewRegistry()
 	var buf bytes.Buffer
 	log := posix.NewLogger()
 	log.SetOutput(&buf)
@@ -327,7 +327,7 @@ func TestScriptEndToEndManualTrigger(t *testing.T) {
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
 
-	reg := runtime.NewRegistry()
+	reg := scriptengine.NewRegistry()
 	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
 	engine := NewEngine(reg)
 
@@ -498,7 +498,7 @@ func TestScriptSchedulerEvery(t *testing.T) {
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
 
-	reg := runtime.NewRegistry()
+	reg := scriptengine.NewRegistry()
 	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
 	engine := NewEngine(reg)
 
@@ -566,7 +566,7 @@ func TestScriptLifecycleCallbacks(t *testing.T) {
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
 
-	reg := runtime.NewRegistry()
+	reg := scriptengine.NewRegistry()
 	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
 	engine := NewEngine(reg)
 
@@ -617,7 +617,7 @@ func TestScriptReadinessFunc(t *testing.T) {
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
 
-	reg := runtime.NewRegistry()
+	reg := scriptengine.NewRegistry()
 	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
 	engine := NewEngine(reg)
 
@@ -699,7 +699,7 @@ func runChainBinding(t *testing.T, src string) (order []string, runErr error) {
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
 
-	reg := runtime.NewRegistry()
+	reg := scriptengine.NewRegistry()
 	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
 	engine := NewEngine(reg)
 
@@ -1003,7 +1003,7 @@ func runRealChainBinding(t *testing.T, src string) error {
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
 
-	reg := runtime.NewRegistry()
+	reg := scriptengine.NewRegistry()
 	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
 	engine := NewEngine(reg)
 	return engine.RunString(ctx, src)
@@ -1093,7 +1093,7 @@ func TestChainBindingLogRotate(t *testing.T) {
 		return posix.NewProcessRepository(node, nil)
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
-	reg := runtime.NewRegistry()
+	reg := scriptengine.NewRegistry()
 	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
 
 	src := `
@@ -1157,7 +1157,7 @@ func TestChainBindingLogRotateInvalid(t *testing.T) {
 		return posix.NewProcessRepository(node, nil)
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
-	reg := runtime.NewRegistry()
+	reg := scriptengine.NewRegistry()
 	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
 
 	src := `
@@ -1316,8 +1316,8 @@ func TestParallelNodeCallbacksAreSerialized(t *testing.T) {
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
 
-	reg := runtime.NewRegistry()
-	reg.Register("ezx", func(b runtime.Binder) any {
+	reg := scriptengine.NewRegistry()
+	reg.Register("ezx", func(b scriptengine.Binder) any {
 		return script.NewEzxModule(script.Deps{
 			Ctx:          context.Background(),
 			Log:          log,

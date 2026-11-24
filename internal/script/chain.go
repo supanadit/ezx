@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/runtime"
+	"github.com/supanadit/ezx/pkg/scriptengine"
 )
 
 // ChainRunner is the local Port for running a process chain (R10). It is
@@ -36,14 +36,14 @@ type ChainService interface {
 type ChainModule struct {
 	ctx      context.Context
 	svc      ChainRunner
-	gate     runtime.Gate
+	gate     scriptengine.Gate
 	chainSvc ChainService
 }
 
 // NewChainModule returns a ChainModule backed by the given runner,
 // cancelling the running chain when ctx is cancelled. gate is the scripting
 // engine's callback gate; it may be nil when the engine cannot call back.
-func NewChainModule(ctx context.Context, svc ChainRunner, gate runtime.Gate, chainSvc ChainService) *ChainModule {
+func NewChainModule(ctx context.Context, svc ChainRunner, gate scriptengine.Gate, chainSvc ChainService) *ChainModule {
 	return &ChainModule{ctx: ctx, svc: svc, gate: gate, chainSvc: chainSvc}
 }
 

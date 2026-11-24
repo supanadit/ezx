@@ -13,6 +13,7 @@ import (
 
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/internal/repository"
+	"github.com/supanadit/ezx/pkg/env"
 )
 
 // envSource represents a resolved value source for an operation execution.
@@ -165,7 +166,7 @@ func applyOperation(op domain.FileOperation, target string, permission os.FileMo
 func resolveSources(op domain.FileOperation) ([]envSource, error) {
 	switch {
 	case op.FromEnvPattern != "":
-		matches, err := repository.Enumerate(os.Environ(), op.FromEnvPattern)
+		matches, err := env.Enumerate(os.Environ(), op.FromEnvPattern)
 		if err != nil {
 			return nil, fmt.Errorf("invalid FromEnvPattern %q: %w", op.FromEnvPattern, err)
 		}
@@ -374,9 +375,9 @@ func envConditionMet(c domain.EnvCondition, environ []string) bool {
 		return true
 	}
 	if c.Value == "" {
-		return repository.IsSet(environ, c.Name)
+		return env.IsSet(environ, c.Name)
 	}
-	return repository.HasValue(environ, c.Name, c.Value)
+	return env.HasValue(environ, c.Name, c.Value)
 }
 
 // ensureParentDir creates the parent directory of path if it does not exist.

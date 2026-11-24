@@ -1,4 +1,4 @@
-package repository
+package cron
 
 import (
 	"testing"

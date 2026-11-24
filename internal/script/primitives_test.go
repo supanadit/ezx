@@ -243,7 +243,7 @@ func TestFSWhich(t *testing.T) {
 }
 
 func TestEnvInt(t *testing.T) {
-	m := NewEnvModule()
+	m := NewEnvModule(fakeEnvService{})
 	t.Setenv("EZX_INT", "42")
 	n, err := m.Int("EZX_INT")
 	if err != nil || n != 42 {
@@ -261,7 +261,7 @@ func TestEnvInt(t *testing.T) {
 }
 
 func TestEnvBool(t *testing.T) {
-	m := NewEnvModule()
+	m := NewEnvModule(fakeEnvService{})
 	t.Setenv("EZX_BOOL", "true")
 	if !m.Bool("EZX_BOOL") {
 		t.Fatal("Bool(true) = false, want true")
@@ -279,7 +279,7 @@ func TestEnvBool(t *testing.T) {
 }
 
 func TestEnvList(t *testing.T) {
-	m := NewEnvModule()
+	m := NewEnvModule(fakeEnvService{})
 	t.Setenv("EZX_LIST", "a, b,,c")
 	got := m.List("EZX_LIST", ",")
 	want := []string{"a", "b", "c"}
@@ -321,7 +321,7 @@ func TestProcessCaptureStreamingCallback(t *testing.T) {
 	}
 }
 
-// collectInvoker is a minimal runtime.Invoker that records each arg string.
+// collectInvoker is a minimal scriptengine.Invoker that records each arg string.
 type collectInvoker struct {
 	fn func(any)
 }
@@ -332,3 +332,15 @@ func (c *collectInvoker) Call(fn any, args ...any) (any, error) {
 	}
 	return nil, nil
 }
+
+// fakeEnvService satisfies script.EnvService for channel-level tests.
+type fakeEnvService struct{}
+
+func (fakeEnvService) Get(string, ...string) string              { return "" }
+func (fakeEnvService) Has(string) bool                           { return false }
+func (fakeEnvService) IsTruthy(string, ...string) bool           { return false }
+func (fakeEnvService) NormalizeBool(string) string               { return "" }
+func (fakeEnvService) All() map[string]string                    { return nil }
+func (fakeEnvService) Int(string, ...int) (int, error)           { return 0, nil }
+func (fakeEnvService) Bool(string, ...bool) bool                 { return false }
+func (fakeEnvService) List(string, string, ...[]string) []string { return nil }

@@ -16,6 +16,7 @@ import (
 
 	"github.com/supanadit/ezx/chain"
 	"github.com/supanadit/ezx/domain"
+	"github.com/supanadit/ezx/env"
 	"github.com/supanadit/ezx/health"
 	"github.com/supanadit/ezx/internal/repository/posix"
 	jsengine "github.com/supanadit/ezx/internal/repository/sobek"
@@ -25,6 +26,7 @@ import (
 	"github.com/supanadit/ezx/logger"
 	"github.com/supanadit/ezx/orchestrator"
 	"github.com/supanadit/ezx/pkg/exit"
+	"github.com/supanadit/ezx/pkg/scriptengine"
 	"github.com/supanadit/ezx/rotator"
 	"github.com/supanadit/ezx/runtime"
 	"github.com/supanadit/ezx/spawn"
@@ -68,11 +70,12 @@ func main() {
 			provideScriptFactory,
 			provideRotatorFactory,
 			provideOrchestratorDeps,
+			env.NewService,
 			orchestrator.NewService,
-			runtime.NewRegistry,
+			scriptengine.NewRegistry,
 			// Scripting-language adapter: swap jsengine for a lua engine (and
-			// its fx.As target stays runtime.Engine) to change languages.
-			fx.Annotate(jsengine.NewEngine, fx.As(new(runtime.Engine))),
+			// its fx.As target stays scriptengine.Engine) to change languages.
+			fx.Annotate(jsengine.NewEngine, fx.As(new(scriptengine.Engine))),
 			fx.Annotate(runtime.NewService, fx.As(new(terminal.ScriptRunner))),
 		),
 		fx.Invoke(
@@ -230,12 +233,14 @@ func registerHostModules(
 	orch *orchestrator.Service,
 	ready orchestrator.HealthService,
 	adapter *posix.Adapter,
+	envSvc *env.Service,
 	e *echo.Echo,
-	reg *runtime.Registry,
+	reg *scriptengine.Registry,
 ) {
-	reg.Register("ezx", func(b runtime.Binder) any {
+	reg.Register("ezx", func(b scriptengine.Binder) any {
 		return script.NewEzxModule(script.Deps{
 			Ctx:          ctx,
+			Env:          envSvc,
 			Log:          log,
 			Proc:         factory,
 			Execer:       adapter,

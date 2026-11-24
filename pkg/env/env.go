@@ -1,8 +1,5 @@
-// Package repository provides driver-agnostic shared helpers for the swappable
-// repository drivers. It mirrors the helper placement in go-clean-arch
-// (internal/repository/helper.go): helpers that are common to all drivers live
-// here, not under a specific <driver>/ directory.
-package repository
+// Package env provides environment-variable helpers shared by drivers and modules.
+package env
 
 import (
 	"fmt"

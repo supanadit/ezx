@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/internal/repository"
+	"github.com/supanadit/ezx/pkg/cron"
 )
 
 // Adapter bundles the driven-side OS operations the supervisor and the
@@ -53,7 +53,7 @@ func (a *Adapter) StartForwarder(ctx context.Context, pgid int, sigs []os.Signal
 
 // Parse compiles a cron expression into a next-time function.
 func (a *Adapter) Parse(expr string) (func(after time.Time) time.Time, error) {
-	c, err := repository.ParseCron(expr)
+	c, err := cron.ParseCron(expr)
 	if err != nil {
 		return nil, err
 	}

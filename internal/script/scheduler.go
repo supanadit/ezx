@@ -5,8 +5,8 @@ import (
 	"time"
 
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/internal/repository"
-	"github.com/supanadit/ezx/runtime"
+	"github.com/supanadit/ezx/pkg/cron"
+	"github.com/supanadit/ezx/pkg/scriptengine"
 )
 
 // SchedulerControl is the local Port for triggering and observing scheduled
@@ -36,21 +36,21 @@ type SchedulerControl interface {
 //	scheduler.status("backup-full");    // { exists, inflight }
 type SchedulerModule struct {
 	svc SchedulerControl
-	inv runtime.Invoker
+	inv scriptengine.Invoker
 }
 
 // NewSchedulerModule returns a SchedulerModule backed by the given control
 // port, so trigger/status reach the running scheduled nodes. svc may be nil
 // in tests. inv delivers JS callbacks for scheduler.every; it may be nil when
 // the engine cannot call back.
-func NewSchedulerModule(svc SchedulerControl, inv runtime.Invoker) *SchedulerModule {
+func NewSchedulerModule(svc SchedulerControl, inv scriptengine.Invoker) *SchedulerModule {
 	return &SchedulerModule{svc: svc, inv: inv}
 }
 
 // Build validates the cron expression and returns the SchedulerConfig. It is
 // a convenience constructor for assigning to ProcessNode.Scheduler.
 func (m *SchedulerModule) Build(cfg domain.SchedulerConfig) (*domain.SchedulerConfig, error) {
-	if _, err := repository.ParseCron(cfg.Schedule.Expression); err != nil {
+	if _, err := cron.ParseCron(cfg.Schedule.Expression); err != nil {
 		return nil, err
 	}
 	return &cfg, nil
@@ -58,7 +58,7 @@ func (m *SchedulerModule) Build(cfg domain.SchedulerConfig) (*domain.SchedulerCo
 
 // Parse validates a 5-field cron expression, returning it unchanged on success.
 func (m *SchedulerModule) Parse(expr string) (string, error) {
-	if _, err := repository.ParseCron(expr); err != nil {
+	if _, err := cron.ParseCron(expr); err != nil {
 		return "", err
 	}
 	return expr, nil
@@ -105,7 +105,7 @@ type everyOpts struct {
 // the callback must only fire while the script is idle. Keep it short and
 // non-blocking. This replaces the curl→HTTP→handler hack.
 func (m *SchedulerModule) Every(expr string, fn any, opts ...everyOpts) (*domain.SchedulerConfig, error) {
-	if _, err := repository.ParseCron(expr); err != nil {
+	if _, err := cron.ParseCron(expr); err != nil {
 		return nil, err
 	}
 	if m.inv == nil || fn == nil {

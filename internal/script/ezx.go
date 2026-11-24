@@ -6,7 +6,7 @@ import (
 	"github.com/labstack/echo/v4"
 
 	"github.com/supanadit/ezx/logger"
-	"github.com/supanadit/ezx/runtime"
+	"github.com/supanadit/ezx/pkg/scriptengine"
 )
 
 // Deps bundles the services the aggregate ezx host module exposes to scripts.
@@ -17,6 +17,8 @@ type Deps struct {
 	// Ctx is the app-level cancellation context for the running script; it
 	// interrupts spawned processes and running chains on SIGTERM.
 	Ctx context.Context
+	// Env is the environment-variable service exposed as ezx.env.
+	Env EnvService
 	// Log is the structured logger exposed as ezx.log.
 	Log logger.Logger
 	// Proc spawns per-node process handles for ezx.process.
@@ -39,11 +41,11 @@ type Deps struct {
 	Routes *echo.Echo
 	// Callbacks invokes script-provided functions for ezx.api handlers
 	// (nil = engine without callback support).
-	Callbacks runtime.Invoker
+	Callbacks scriptengine.Invoker
 	// Gate is the scripting engine's entry gate (nil = engine without
 	// callback support). Blocking host calls park through it, which is what
 	// admits lifecycle and scheduler callbacks while the script is suspended.
-	Gate runtime.Gate
+	Gate scriptengine.Gate
 }
 
 // EzxModule is the aggregate module exposed to scripts as require("ezx"). It
@@ -72,7 +74,7 @@ type EzxModule struct {
 // NewEzxModule builds the aggregate ezx module from the given dependencies.
 func NewEzxModule(d Deps) *EzxModule {
 	return &EzxModule{
-		Env:       NewEnvModule(),
+		Env:       NewEnvModule(d.Env),
 		Editor:    NewEditorModule(d.Editors),
 		Process:   NewProcessModule(processModuleDeps{ctx: d.Ctx, factory: d.Proc, execer: d.Execer, inv: d.Callbacks, gate: d.Gate}),
 		Log:       NewLogModule(d.Log),

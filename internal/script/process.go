@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/runtime"
+	"github.com/supanadit/ezx/pkg/scriptengine"
 	"github.com/supanadit/ezx/spawn"
 )
 
@@ -35,8 +35,8 @@ type ProcessModule struct {
 	ctx     context.Context
 	factory ProcessFactory
 	execer  ProcessExecer
-	inv     runtime.Invoker
-	gate    runtime.Gate
+	inv     scriptengine.Invoker
+	gate    scriptengine.Gate
 }
 
 // NewProcessModule returns a ProcessModule backed by the given factory and exec
@@ -49,8 +49,8 @@ type processModuleDeps struct {
 	ctx     context.Context
 	factory ProcessFactory
 	execer  ProcessExecer
-	inv     runtime.Invoker
-	gate    runtime.Gate
+	inv     scriptengine.Invoker
+	gate    scriptengine.Gate
 }
 
 func NewProcessModule(d processModuleDeps) *ProcessModule {
@@ -261,7 +261,7 @@ type shellOpts struct {
 //
 // While blocked on the child it parks the scripting engine: the onStdout/
 // onStderr callbacks run inside the VM from this goroutine, so the script frame
-// must be suspended for them (see runtime.Gate).
+// must be suspended for them (see scriptengine.Gate).
 func (m *ProcessModule) oneshot(opts runOpts, lc domain.LogConfig) (code int, stdout, stderr string, err error) {
 	node := domain.ProcessNode{Name: opts.Name, Process: opts.Process}
 	proc := m.factory(node)
@@ -347,11 +347,11 @@ func (m *ProcessModule) Sleep(ns int64) error {
 // a script that is not parked (or an engine that is already busy) skips the
 // remaining lines instead of blocking this goroutine or re-entering a
 // single-threaded VM that is already inside a callback.
-func deliverLines(inv runtime.Invoker, fn any, out string) {
+func deliverLines(inv scriptengine.Invoker, fn any, out string) {
 	if inv == nil || fn == nil || out == "" {
 		return
 	}
-	try, ok := inv.(runtime.TryInvoker)
+	try, ok := inv.(scriptengine.TryInvoker)
 	for _, line := range strings.Split(out, "\n") {
 		if line == "" {
 			continue

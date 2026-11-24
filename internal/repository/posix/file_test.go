@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/internal/repository"
+	envlib "github.com/supanadit/ezx/pkg/env"
 )
 
 func read(t *testing.T, path string) string {
@@ -518,7 +518,7 @@ func TestProcessFuncConditionalRemove(t *testing.T) {
 			ReplaceBlock(startPattern, endPattern, value string) error
 			SetBlock(startPattern, endPattern, marker, value string) error
 		}, environ []string) error {
-			if repository.HasValue(environ, "REMOVE_SECRET", "true") {
+			if envlib.HasValue(environ, "REMOVE_SECRET", "true") {
 				return editor.Remove("^secret=")
 			}
 			return nil
