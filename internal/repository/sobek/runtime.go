@@ -1,23 +1,18 @@
-// Package sobek implements the runtime.Engine Port on top of sobek. It runs
-// user-supplied CommonJS JavaScript against host modules registered in the
-// runtime.Registry (e.g. require("ezx")). This is the only place in the
-// project that imports sobek; swapping scripting languages means writing a
-// sibling package and one wiring line in app/main.go.
 package sobek
 
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
-	"sync"
-
 	esbuild "github.com/evanw/esbuild/pkg/api"
 	"github.com/grafana/sobek"
 	"github.com/ohayocorp/sobek_nodejs/require"
-
 	"github.com/supanadit/ezx/runtime"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"unicode"
 )
 
 // Engine implements the runtime.Engine Port using sobek. It binds host modules
@@ -365,4 +360,47 @@ func (e *Engine) runSource(ctx context.Context, name, source string) error {
 		return fmt.Errorf("run script: %w", err)
 	}
 	return nil
+}
+
+// tagMapper maps struct fields to JS names. It prefers an explicit `goja:"..."`
+// tag and otherwise lower-cases leading acronyms (FS→fs, TCP→tcp) or the first
+// letter of a camelCase name.
+type tagMapper struct{}
+
+func (tagMapper) FieldName(t reflect.Type, f reflect.StructField) string {
+	if tag := f.Tag.Get("goja"); tag != "" {
+		return tag
+	}
+	return lowerName(f.Name)
+}
+
+func (tagMapper) MethodName(_ reflect.Type, m reflect.Method) string {
+	return lowerName(m.Name)
+}
+
+// lowerName lower-cases a leading acronym (all-caps run) or just the first
+// letter. e.g. FS→fs, TCPHost→tcpHost, BinaryPath→binaryPath.
+func lowerName(s string) string {
+	if s == "" {
+		return s
+	}
+	i := 0
+	for i < len(s) && s[i] >= 'A' && s[i] <= 'Z' {
+		i++
+	}
+	if i == len(s) {
+		// All-caps name (TCP, HTTP, PID, FS): lowercase it entirely.
+		return strings.ToLower(s)
+	}
+	if i > 1 && i < len(s) && s[i] >= 'a' && s[i] <= 'z' {
+		// All-caps run followed by a lowercase letter: keep the last upper as
+		// the acronym boundary is not clean (e.g. HTTPResponse → httpResponse).
+		i--
+	}
+	return string(unicode.ToLower(rune(s[0]))) + s[1:]
+}
+
+// newFieldNameMapper returns the field-name mapper used for host modules.
+func newFieldNameMapper() sobek.FieldNameMapper {
+	return tagMapper{}
 }

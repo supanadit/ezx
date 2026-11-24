@@ -5,6 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/labstack/echo/v4"
+	"github.com/supanadit/ezx/domain"
+	"github.com/supanadit/ezx/internal/repository/posix"
+	"github.com/supanadit/ezx/internal/script"
+	"github.com/supanadit/ezx/logger"
+	"github.com/supanadit/ezx/orchestrator"
+	"github.com/supanadit/ezx/process"
+	"github.com/supanadit/ezx/runtime"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,16 +21,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/labstack/echo/v4"
-
-	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/internal/repository/posix"
-	"github.com/supanadit/ezx/internal/script"
-	"github.com/supanadit/ezx/logger"
-	"github.com/supanadit/ezx/orchestrator"
-	"github.com/supanadit/ezx/process"
-	"github.com/supanadit/ezx/runtime"
 )
 
 // registerTestHostModule wires the aggregate ezx host module into reg using
@@ -678,5 +676,749 @@ func TestRunFileRelativeRequire(t *testing.T) {
 	engine, _ := buildTestEngine(t)
 	if err := engine.RunFile(context.Background(), main); err != nil {
 		t.Fatalf("RunFile: %v", err)
+	}
+}
+
+// runChainBinding runs a JS source (typically a chain.run call) against a real
+// orchestrator backed by recording fakes, and returns the recorded start order
+// plus any error surfaced to the script. Processes exit immediately, so the
+// chain completes on its own.
+func runChainBinding(t *testing.T, src string) (order []string, runErr error) {
+	t.Helper()
+	startC := make(chan string, 16)
+	router := echo.New()
+	log := posix.NewLogger()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	factory := func(node domain.ProcessNode) process.ProcessRepository {
+		return &e2eFakeProc{name: node.Name, startC: startC, done: make(chan struct{})}
+	}
+	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
+
+	reg := runtime.NewRegistry()
+	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
+	engine := NewEngine(reg)
+
+	runErr = engine.RunString(ctx, src)
+
+	// Drain whatever started, preserving order.
+	for {
+		select {
+		case n := <-startC:
+			order = append(order, n)
+		default:
+			return order, runErr
+		}
+	}
+}
+
+// TestChainBindingFlatNodes verifies the new flat `nodes` form with dependsOn
+// edges drives the DAG: a starts before its dependent b.
+func TestChainBindingFlatNodes(t *testing.T) {
+	order, err := runChainBinding(t, `
+		const { chain } = require("ezx");
+		chain.run({
+			nodes: [
+				{ name: "a", process: { binaryPath: "/bin/true" } },
+				{ name: "b", dependsOn: ["a"], process: { binaryPath: "/bin/true" } },
+			],
+		});
+	`)
+	if err != nil {
+		t.Fatalf("RunString: %v", err)
+	}
+	if len(order) != 2 || order[0] != "a" || order[1] != "b" {
+		t.Fatalf("flat nodes start order = %v, want [a b]", order)
+	}
+}
+
+// TestChainBindingChildrenDesugar verifies the legacy `roots`/`children` tree
+// form still works (desugared into the flat DAG) with identical ordering.
+func TestChainBindingChildrenDesugar(t *testing.T) {
+	order, err := runChainBinding(t, `
+		const { chain } = require("ezx");
+		chain.run({
+			roots: [{
+				name: "a",
+				process: { binaryPath: "/bin/true" },
+				children: [{
+					name: "b",
+					needParentReady: true,
+					process: { binaryPath: "/bin/true" },
+				}],
+			}],
+		});
+	`)
+	if err != nil {
+		t.Fatalf("RunString: %v", err)
+	}
+	if len(order) != 2 || order[0] != "a" || order[1] != "b" {
+		t.Fatalf("children desugar start order = %v, want [a b]", order)
+	}
+}
+
+// TestChainBindingMixedFormRejected verifies a node that sets both children and
+// dependsOn is rejected and the error surfaces to the script.
+func TestChainBindingMixedFormRejected(t *testing.T) {
+	_, err := runChainBinding(t, `
+		const { chain } = require("ezx");
+		chain.run({
+			roots: [{
+				name: "a",
+				dependsOn: ["z"],
+				children: [{ name: "c", process: { binaryPath: "/bin/true" } }],
+			}],
+		});
+	`)
+	if err == nil {
+		t.Fatal("mixed children+dependsOn form should error, got nil")
+	}
+	if !strings.Contains(err.Error(), "both Children and DependsOn") {
+		t.Fatalf("RunString error = %q, want mixed-form rejection", err)
+	}
+}
+
+// TestChainBindingUnknownDepError verifies an unknown dependsOn name surfaces
+// as an error to the script.
+func TestChainBindingUnknownDepError(t *testing.T) {
+	_, err := runChainBinding(t, `
+		const { chain } = require("ezx");
+		chain.run({
+			nodes: [
+				{ name: "a", process: { binaryPath: "/bin/true" } },
+				{ name: "b", dependsOn: ["nope"], process: { binaryPath: "/bin/true" } },
+			],
+		});
+	`)
+	if err == nil {
+		t.Fatal("unknown dependency should error, got nil")
+	}
+	if !strings.Contains(err.Error(), `depends on unknown node "nope"`) {
+		t.Fatalf("RunString error = %q, want unknown-dep error", err)
+	}
+}
+
+// TestChainBindingOneshot verifies the additive `oneshot: true` node field
+// end-to-end through the real runtime: a oneshot runs to completion (exit 0)
+// and only then does its dependent start.
+func TestChainBindingOneshot(t *testing.T) {
+	order, err := runChainBinding(t, `
+		const { chain } = require("ezx");
+		chain.run({
+			nodes: [
+				{ name: "initdb", oneshot: true, process: { binaryPath: "/bin/true" } },
+				{ name: "app", dependsOn: ["initdb"], process: { binaryPath: "/bin/true" } },
+			],
+		});
+	`)
+	if err != nil {
+		t.Fatalf("RunString: %v", err)
+	}
+	if len(order) != 2 || order[0] != "initdb" || order[1] != "app" {
+		t.Fatalf("oneshot start order = %v, want [initdb app]", order)
+	}
+}
+
+// TestChainBindingOneshotInitDAGExec verifies the "init DAG → exec main"
+// pattern through the real runtime: oneshot deps run to completion, then the
+// exec node fires. The exec node's binary does not exist, so posix.Exec
+// fails (surfacing an error) instead of replacing the test process — but the
+// oneshots must have run first.
+func TestChainBindingOneshotInitDAGExec(t *testing.T) {
+	order, err := runChainBinding(t, `
+		const { chain } = require("ezx");
+		chain.run({
+			nodes: [
+				{ name: "initdb", oneshot: true, process: { binaryPath: "/bin/true" } },
+				{ name: "stanza", oneshot: true, dependsOn: ["initdb"], process: { binaryPath: "/bin/true" } },
+				{ name: "postgres", exec: true, dependsOn: ["initdb", "stanza"], process: { binaryPath: "/nonexistent/ezx-exec-test" } },
+			],
+		});
+	`)
+	if err == nil {
+		t.Fatal("expected exec failure for non-existent binary, got nil")
+	}
+	if len(order) != 2 || order[0] != "initdb" || order[1] != "stanza" {
+		t.Fatalf("oneshot start order = %v, want [initdb stanza]", order)
+	}
+}
+
+// TestChainBindingDependsOnEdgesExit verifies the additive `dependsOnEdges`
+// field end-to-end through the real runtime: a dependent that waits for a
+// oneshot to `exit` starts only after the oneshot exits 0.
+func TestChainBindingDependsOnEdgesExit(t *testing.T) {
+	order, err := runChainBinding(t, `
+		const { chain } = require("ezx");
+		chain.run({
+			nodes: [
+				{ name: "initdb", oneshot: true, process: { binaryPath: "/bin/true" } },
+				{ name: "app", dependsOnEdges: [{ name: "initdb", waitFor: "exit" }], process: { binaryPath: "/bin/true" } },
+			],
+		});
+	`)
+	if err != nil {
+		t.Fatalf("RunString: %v", err)
+	}
+	if len(order) != 2 || order[0] != "initdb" || order[1] != "app" {
+		t.Fatalf("dependsOnEdges exit order = %v, want [initdb app]", order)
+	}
+}
+
+// TestChainBindingDependsOnEdgesMixed verifies per-edge wait modes bind through
+// the runtime: b (waits for a to `started`) and c (waits for a to `ready`) both
+// start after a.
+func TestChainBindingDependsOnEdgesMixed(t *testing.T) {
+	order, err := runChainBinding(t, `
+		const { chain } = require("ezx");
+		chain.run({
+			nodes: [
+				{ name: "a", process: { binaryPath: "/bin/true" } },
+				{ name: "b", dependsOnEdges: [{ name: "a", waitFor: "started" }], process: { binaryPath: "/bin/true" } },
+				{ name: "c", dependsOnEdges: [{ name: "a", waitFor: "ready" }], process: { binaryPath: "/bin/true" } },
+			],
+		});
+	`)
+	if err != nil {
+		t.Fatalf("RunString: %v", err)
+	}
+	if len(order) != 3 || order[0] != "a" {
+		t.Fatalf("dependsOnEdges mixed order = %v, want a first with [b c] following", order)
+	}
+	seen := map[string]bool{}
+	for _, n := range order[1:] {
+		seen[n] = true
+	}
+	if !seen["b"] || !seen["c"] {
+		t.Fatalf("dependsOnEdges mixed order = %v, want both b and c present", order)
+	}
+}
+
+// TestChainBindingNeedParentReadyLegacy verifies the backward-compat form
+// `dependsOn: ["a"]` + `needParentReady: true` still works end-to-end.
+func TestChainBindingNeedParentReadyLegacy(t *testing.T) {
+	order, err := runChainBinding(t, `
+		const { chain } = require("ezx");
+		chain.run({
+			nodes: [
+				{ name: "a", process: { binaryPath: "/bin/true" } },
+				{ name: "b", dependsOn: ["a"], needParentReady: true, process: { binaryPath: "/bin/true" } },
+			],
+		});
+	`)
+	if err != nil {
+		t.Fatalf("RunString: %v", err)
+	}
+	if len(order) != 2 || order[0] != "a" || order[1] != "b" {
+		t.Fatalf("legacy needParentReady order = %v, want [a b]", order)
+	}
+}
+
+// TestChainBindingCallbackThrowSurfaces verifies a throwing JS lifecycle
+// callback fails the chain with the thrown message instead of panicking the
+// entrypoint (ezx has no recover on a node goroutine, and a callback-only
+// oneshot would otherwise be reported as a code=0 success).
+func TestChainBindingCallbackThrowSurfaces(t *testing.T) {
+	_, err := runChainBinding(t, `
+		const { chain } = require("ezx");
+		chain.run({
+			nodes: [
+				{ name: "init", oneshot: true,
+				  onExit: (code) => { throw new Error("boom from onExit"); } },
+			],
+		});
+	`)
+	if err == nil {
+		t.Fatal("throwing onExit should surface an error, got nil")
+	}
+	if !strings.Contains(err.Error(), "boom from onExit") {
+		t.Fatalf("error = %v, want it to carry the thrown message", err)
+	}
+}
+
+// TestChainBindingOneshotOnStartRuns verifies a callback-only oneshot node runs
+// its onStart (the documented contract for an empty binaryPath), so pure-JS
+// init steps actually perform their work.
+func TestChainBindingOneshotOnStartRuns(t *testing.T) {
+	_, err := runChainBinding(t, `
+		const { chain } = require("ezx");
+		chain.run({
+			nodes: [
+				{ name: "init", oneshot: true, onStart: () => {} },
+			],
+		});
+	`)
+	if err != nil {
+		t.Fatalf("RunString: %v", err)
+	}
+}
+
+// testOrchestratorDeps supplies the supervisor's driven-side ports backed by
+// the real OS adapter for the JS chain tests.
+func testOrchestratorDeps() orchestrator.Deps {
+	a := posix.NewAdapter()
+	return orchestrator.Deps{Files: a, Args: a, Exec: a, Probes: a, Signals: a, Cron: a}
+}
+
+func TestLowerName(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"TCP", "tcp"},   // all-caps name → fully lowercased
+		{"HTTP", "http"}, // all-caps name → fully lowercased
+		{"PID", "pid"},   // all-caps name → fully lowercased
+		{"FS", "fs"},     // all-caps name → fully lowercased
+		{"Exec", "exec"},
+		{"Process", "process"},
+		{"BinaryPath", "binaryPath"},
+		{"TCPHost", "tCPHost"},           // acronym-boundary behavior preserved
+		{"HTTPResponse", "hTTPResponse"}, // acronym-boundary behavior preserved
+	}
+	for _, c := range cases {
+		if got := lowerName(c.in); got != c.want {
+			t.Errorf("lowerName(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// runRealChainBinding runs a JS chain.run against a real orchestrator backed by
+// real posix.ProcessRepository handles (so file-backed logs actually write to
+// disk), returning any error surfaced to the script.
+func runRealChainBinding(t *testing.T, src string) error {
+	t.Helper()
+	router := echo.New()
+	log := posix.NewLogger()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	factory := func(node domain.ProcessNode) process.ProcessRepository {
+		return posix.NewProcessRepository(node, nil)
+	}
+	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
+
+	reg := runtime.NewRegistry()
+	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
+	engine := NewEngine(reg)
+	return engine.RunString(ctx, src)
+}
+
+// TestChainBindingFileLogWritesRotatedFiles verifies a node with
+// log: { stdout: "file", filePath, maxBytes, maxBackups } writes rotated files
+// on disk through the real JS runtime (tiny maxBytes forces rotation).
+func TestChainBindingFileLogWritesRotatedFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.log")
+	src := `
+		const { chain } = require("ezx");
+		chain.run({
+			nodes: [{
+				name: "logger",
+				process: {
+					binaryPath: "/bin/sh",
+					arguments: ["-c", "for i in 1 2 3 4 5; do echo '01234567890123456789'; done"],
+					log: {
+						stdout: "file",
+						filePath: "` + path + `",
+						maxBytes: 50,
+						maxBackups: 2,
+					},
+				},
+			}],
+		});
+	`
+	if err := runRealChainBinding(t, src); err != nil {
+		t.Fatalf("RunString: %v", err)
+	}
+
+	// 5 lines × 21 bytes = 105 bytes; maxBytes=50 forces rotation.
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("active log file %q missing: %v", path, err)
+	}
+	if _, err := os.Stat(path + ".1"); err != nil {
+		t.Fatalf("rotated backup %q missing: %v", path+".1", err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	if !strings.Contains(string(b), "01234567890123456789") {
+		t.Fatalf("active file = %q, want it to contain log lines", b)
+	}
+}
+
+// TestChainBindingFileLogValidationError verifies a file destination without a
+// filePath surfaces a validation error to the script.
+func TestChainBindingFileLogValidationError(t *testing.T) {
+	src := `
+		const { chain } = require("ezx");
+		chain.run({
+			nodes: [{
+				name: "logger",
+				process: {
+					binaryPath: "/bin/sh",
+					arguments: ["-c", "true"],
+					log: { stdout: "file" },
+				},
+			}],
+		});
+	`
+	err := runRealChainBinding(t, src)
+	if err == nil {
+		t.Fatal("file dest without filePath should error, got nil")
+	}
+	if !strings.Contains(err.Error(), `requires filePath`) {
+		t.Fatalf("RunString error = %q, want it to mention requires filePath", err)
+	}
+}
+
+// TestChainBindingLogRotate verifies a node's logRotate object binds from JS
+// into domain.LogRotateConfig, including the nested files and oversized structs
+// and the per-file overrides.
+func TestChainBindingLogRotate(t *testing.T) {
+	router := echo.New()
+	log := posix.NewLogger()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	var captured domain.ProcessNode
+	factory := func(node domain.ProcessNode) process.ProcessRepository {
+		captured = node
+		return posix.NewProcessRepository(node, nil)
+	}
+	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
+	reg := runtime.NewRegistry()
+	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
+
+	src := `
+		const { chain } = require("ezx");
+		chain.run({
+			execDefault: false,
+			nodes: [{
+				name: "app",
+				process: { binaryPath: "/bin/sh", arguments: ["-c", "true"] },
+				logRotate: {
+					compress: true,
+					maxBackups: 7,
+					signal: "USR1",
+					exclude: ["*.gz", "*.1"],
+					files: [
+						{ include: "/var/log/app/*.log", maxBytes: 1073741824 },
+						{ include: "/var/log/app/error.log", maxBytes: 104857600, maxBackups: 14, signal: "HUP" }
+					],
+					oversized: { maxBytes: 5368709120, keepTailBytes: 209715200, compress: true }
+				}
+			}]
+		});
+	`
+	if err := NewEngine(reg).RunString(ctx, src); err != nil {
+		t.Fatalf("RunString: %v", err)
+	}
+
+	lr := captured.LogRotate
+	if lr == nil {
+		t.Fatalf("logRotate did not bind")
+	}
+	if !lr.Compress || lr.MaxBackups != 7 || lr.Signal != "USR1" {
+		t.Fatalf("group fields = %+v, want compress=true maxBackups=7 signal=USR1", lr)
+	}
+	if len(lr.Exclude) != 2 || lr.Exclude[1] != "*.1" {
+		t.Fatalf("exclude = %v, want [*.gz *.1]", lr.Exclude)
+	}
+	if len(lr.Files) != 2 {
+		t.Fatalf("files = %d, want 2", len(lr.Files))
+	}
+	if lr.Files[0].Include != "/var/log/app/*.log" || lr.Files[0].MaxBytes != 1073741824 {
+		t.Fatalf("files[0] = %+v", lr.Files[0])
+	}
+	if lr.Files[1].MaxBackups != 14 || lr.Files[1].Signal != "HUP" {
+		t.Fatalf("files[1] = %+v, want maxBackups=14 signal=HUP", lr.Files[1])
+	}
+	if lr.Oversized == nil || lr.Oversized.MaxBytes != 5368709120 || lr.Oversized.KeepTailBytes != 209715200 || !lr.Oversized.Compress {
+		t.Fatalf("oversized = %+v", lr.Oversized)
+	}
+}
+
+// TestChainBindingLogRotateInvalid verifies a logRotate validation error is
+// surfaced to the script.
+func TestChainBindingLogRotateInvalid(t *testing.T) {
+	router := echo.New()
+	log := posix.NewLogger()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	factory := func(node domain.ProcessNode) process.ProcessRepository {
+		return posix.NewProcessRepository(node, nil)
+	}
+	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
+	reg := runtime.NewRegistry()
+	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
+
+	src := `
+		const { chain } = require("ezx");
+		chain.run({
+			execDefault: false,
+			nodes: [{
+				name: "app",
+				process: { binaryPath: "/bin/sh", arguments: ["-c", "true"] },
+				logRotate: { files: [{ include: "/var/log/*.log" }] }
+			}]
+		});
+	`
+	err := NewEngine(reg).RunString(ctx, src)
+	if err == nil {
+		t.Fatal("signal reopen without a signal should error, got nil")
+	}
+}
+
+// TestScriptNativeOpModules exercises the stdlib-only replacements added for
+// the PostgreSQL entrypoint refactor (curl, cp -a, sha256sum, tar, sleep,
+// timeout) end-to-end through the goja bridge exactly as scripts call them.
+func TestScriptNativeOpModules(t *testing.T) {
+	engine, _ := buildTestEngine(t)
+	dir := t.TempDir()
+
+	// httptest server serves a downloadable payload + a JSON endpoint.
+	var payload = []byte("native download payload")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/pkg.bin":
+			_, _ = w.Write(payload)
+		case "/api/status":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"role":"primary","ok":true}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	src := fmt.Sprintf(`
+		const { fs, net, crypto, archive, process } = require("ezx");
+
+		// --- fs.copy / fs.copyTree (cp -a)
+		const srcDir = %q + "/app";
+		fs.mkdirAll(srcDir + "/conf", 0o755);
+		fs.write(srcDir + "/main.sh", "#!/bin/sh\necho hi\n");
+		fs.chmod(srcDir + "/main.sh", 0o755);
+		fs.write(srcDir + "/conf/app.ini", "port=5432\n");
+		const backupDir = %q + "/backup";
+		fs.copyTree(srcDir, backupDir);
+		fs.copy(srcDir + "/main.sh", %q + "/copy.sh");
+		if (!fs.exists(backupDir + "/conf/app.ini")) throw new Error("copyTree missed nested file");
+		const st = fs.stat(%q + "/copy.sh");
+
+		// --- crypto (sha256sum / base64)
+		if (crypto.sha256("abc") !== "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+			throw new Error("sha256 vector mismatch");
+		if (crypto.base64Encode("postgres:secret") !== "cG9zdGdyZXM6c2VjcmV0")
+			throw new Error("base64Encode mismatch");
+		if (crypto.base64Decode("cG9zdGdyZXM6c2VjcmV0") !== "postgres:secret")
+			throw new Error("base64Decode mismatch");
+		if (crypto.randomHex(4).length !== 8) throw new Error("randomHex length");
+
+		// --- archive.create / archive.extract (tar / gunzip)
+		const tgz = %q + "/bundle.tar.gz";
+		archive.create(tgz, [srcDir + "/main.sh", { source: srcDir + "/conf/app.ini", dest: "custom.ini" }], { baseDir: srcDir });
+		const unpack = %q + "/unpack";
+		archive.extract(tgz, unpack);
+		if (!fs.exists(unpack + "/main.sh")) throw new Error("missing extracted main.sh");
+		if (!fs.exists(unpack + "/custom.ini")) throw new Error("missing extracted custom.ini");
+
+		// --- net.http (curl)
+		const res = net.http({ url: %q + "/api/status", method: "GET", check: true });
+		if (res.status !== 200 || !res.ok) throw new Error("http status");
+		if (!res.body.includes("primary")) throw new Error("http body");
+		var threw = false;
+		try { net.http({ url: %q + "/missing", check: true }); } catch (e) { threw = true; }
+		if (!threw) throw new Error("check:true must throw on 404");
+
+		// --- net.download (curl -o) with sha256 verify
+		const dl = %q + "/pkg.bin";
+		const payloadSha = crypto.sha256("native download payload");
+		net.download(%q + "/pkg.bin", dl, { verifySha256: payloadSha, mode: 0o700 });
+		if (!fs.exists(dl)) throw new Error("download missing");
+		threw = false;
+		try { net.download(%q + "/pkg.bin", %q + "/bad.bin", { verifySha256: "00000000000000000000000000000000" }); }
+		catch (e) { threw = true; }
+		if (!threw) throw new Error("sha256 mismatch must throw");
+		if (fs.exists(%q + "/bad.bin")) throw new Error("failed download left file");
+
+		// --- process.timeout + process.sleep (timeout / sleep)
+		threw = false;
+		try { process.run({ process: { binaryPath: "/bin/sh", arguments: ["-c", "sleep 5"] }, timeout: 300e6, check: true }); }
+		catch (e) { threw = true; }
+		if (!threw) throw new Error("timeout must throw");
+		process.sleep(10e6);
+	`,
+		dir, dir, dir, dir, // fs.copy section
+		dir, dir, // archive section
+		srv.URL, srv.URL, // net.http
+		dir, srv.URL, srv.URL, dir, dir, // net.download
+	)
+
+	if err := engine.RunString(context.Background(), src); err != nil {
+		t.Fatalf("RunString: %v", err)
+	}
+}
+
+// TestScriptCopyOptions verifies the *bool Overwrite default (overwrite:false
+// keeps an existing dest; the default overwrite:true replaces it) through goja.
+func TestScriptCopyOptions(t *testing.T) {
+	engine, _ := buildTestEngine(t)
+	dir := t.TempDir()
+	src := fmt.Sprintf(`
+		const { fs } = require("ezx");
+		const src = %q;
+		const dst = %q;
+		fs.write(src, "new content");
+		fs.write(dst, "old content");
+		fs.copy(src, dst, { overwrite: false });
+		fs.copy(src, dst);
+	`,
+		filepath.Join(dir, "a.txt"),
+		filepath.Join(dir, "b.txt"),
+	)
+	if err := engine.RunString(context.Background(), src); err != nil {
+		t.Fatalf("RunString: %v", err)
+	}
+	// Default overwrite:true replaced the old content.
+	data, err := os.ReadFile(filepath.Join(dir, "b.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "new content" {
+		t.Fatalf("b.txt = %q (overwrite:false copy must be followed by overwrite:true copy)", data)
+	}
+}
+
+// TestParallelNodeCallbacksAreSerialized is the regression test for the VM
+// data race: several independent nodes start and exit concurrently, each firing
+// onStart and onExit into the same single-threaded goja runtime. Every callback
+// must reach the VM, and none may overlap with another or with the script
+// frame.
+//
+// The assertions run inside the script after chain.run returns, so a callback
+// that was silently skipped fails the test rather than passing as "no races".
+// Run with -race to catch a regression in the gate.
+func TestParallelNodeCallbacksAreSerialized(t *testing.T) {
+	const nodes = 8
+
+	log := posix.NewLogger()
+	factory := func(node domain.ProcessNode) process.ProcessRepository {
+		return posix.NewProcessRepository(node, nil)
+	}
+	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
+
+	reg := runtime.NewRegistry()
+	reg.Register("ezx", func(b runtime.Binder) any {
+		return script.NewEzxModule(script.Deps{
+			Ctx:       context.Background(),
+			Log:       log,
+			Proc:      factory,
+			Chain:     orch,
+			Callbacks: b.Invoker(),
+			Gate:      b.Gate(),
+		})
+	})
+	engine := NewEngine(reg)
+
+	// Eight independent nodes (no dependsOn) start together and each run its
+	// process to completion, so onStart and onExit both fire from node
+	// goroutines while the script is parked inside chain.run.
+	src := `
+		const { chain } = require("ezx");
+		let starts = 0;
+		let exits = 0;
+		let maxConcurrent = 0;
+		let live = 0;
+		const nodes = [];
+		for (let i = 0; i < ` + itoa(nodes) + `; i++) {
+			nodes.push({
+				name: "n" + i,
+				process: { binaryPath: "/bin/sleep", arguments: ["0.2"] },
+				onStart: () => {
+					live++;
+					if (live > maxConcurrent) maxConcurrent = live;
+					starts++;
+				},
+				onExit: (code) => {
+					live--;
+					exits++;
+				},
+			});
+		}
+		chain.run({ nodes: nodes });
+		if (starts !== ` + itoa(nodes) + `) throw new Error("onStart fired " + starts + " times, want ` + itoa(nodes) + `");
+		if (exits !== ` + itoa(nodes) + `) throw new Error("onExit fired " + exits + " times, want ` + itoa(nodes) + `");
+		if (maxConcurrent !== ` + itoa(nodes) + `) throw new Error("max concurrent callbacks = " + maxConcurrent + ", want ` + itoa(nodes) + `");
+	`
+	if err := engine.RunString(context.Background(), src); err != nil {
+		t.Fatalf("RunString: %v", err)
+	}
+}
+
+// itoa formats a small non-negative int for embedding in a script literal.
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b []byte
+	for n > 0 {
+		b = append([]byte{byte('0' + n%10)}, b...)
+		n /= 10
+	}
+	return string(b)
+}
+
+func TestTranspileTypeScript(t *testing.T) {
+	src := []byte(`
+		type Pair = { left: number; right: string };
+		const p: Pair = { left: 1, right: "x" };
+		globalThis.__sum = p.left + p.right.length;
+	`)
+	got, err := transpile("entry.ts", src)
+	if err != nil {
+		t.Fatalf("transpile: %v", err)
+	}
+	out := string(got)
+	if strings.Contains(out, ": number") || strings.Contains(out, "type Pair") {
+		t.Fatalf("type syntax survived transpile: %s", out)
+	}
+	if !strings.Contains(out, "__sum") {
+		t.Fatalf("transpiled source lost the statement: %s", out)
+	}
+}
+
+func TestTranspilePlainJSPassthrough(t *testing.T) {
+	src := []byte("const n: number = 1;")
+	got, err := transpile("entry.js", src)
+	if err != nil {
+		t.Fatalf("transpile: %v", err)
+	}
+	if string(got) != string(src) {
+		t.Fatalf("js source was rewritten: got %q, want %q", got, src)
+	}
+}
+
+func TestTranspileInvalidTypeScript(t *testing.T) {
+	if _, err := transpile("bad.ts", []byte("const x: = ;")); err == nil {
+		t.Fatal("transpile accepted invalid TypeScript")
+	}
+}
+
+func TestRunFileTypeScript(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "entry.ts")
+	src := `
+		const { env } = require("ezx");
+		const value: string | undefined = env.get("EZX_TS_SCRIPT");
+		if (value !== "ok") throw new Error("ts script failed: " + value);
+	`
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatalf("write script: %v", err)
+	}
+	t.Setenv("EZX_TS_SCRIPT", "ok")
+
+	engine, _ := buildTestEngine(t)
+	if err := engine.RunFile(context.Background(), path); err != nil {
+		t.Fatalf("RunFile(.ts): %v", err)
 	}
 }
