@@ -994,10 +994,10 @@ func (s *Service) supervise(d superviseDeps) error {
 
 	shutdown := node.Shutdown
 	if shutdown == nil {
-		sig := os.Signal(syscall.SIGTERM)
+		sig := syscall.SIGTERM
 		shutdown = &domain.ShutdownConfig{Signal: sig, Timeout: 30 * time.Second, ForceKill: true}
 	}
-	if shutdown.Signal == nil {
+	if shutdown.Signal == 0 {
 		shutdown.Signal = syscall.SIGTERM
 	}
 	if shutdown.Timeout == 0 {
@@ -1231,10 +1231,10 @@ func (s *Service) runScheduled(ctx context.Context, node domain.ProcessNode) err
 func (s *Service) resolveShutdown(node domain.ProcessNode) domain.ShutdownConfig {
 	shutdown := node.Shutdown
 	if shutdown == nil {
-		sig := os.Signal(syscall.SIGTERM)
+		sig := syscall.SIGTERM
 		return domain.ShutdownConfig{Signal: sig, Timeout: 30 * time.Second, ForceKill: true}
 	}
-	if shutdown.Signal == nil {
+	if shutdown.Signal == 0 {
 		shutdown.Signal = syscall.SIGTERM
 	}
 	if shutdown.Timeout == 0 {
