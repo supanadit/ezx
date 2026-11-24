@@ -10,13 +10,13 @@ import (
 	"time"
 
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/process"
 	"github.com/supanadit/ezx/runtime"
+	"github.com/supanadit/ezx/spawn"
 )
 
 // ProcessFactory constructs a ProcessRepository handle for a ProcessNode. It
 // mirrors orchestrator.ProcessFactory so scripts can spawn processes.
-type ProcessFactory func(node domain.ProcessNode) process.ProcessRepository
+type ProcessFactory func(node domain.ProcessNode) spawn.ProcessRepository
 
 // ProcessExecer is the local driven-side Port for replacing the current process
 // image (ezx.process.exec), declared here so delivery never imports the OS
@@ -64,10 +64,10 @@ func (m *ProcessModule) Spawn(node domain.ProcessNode) *ProcessHandle {
 	return &ProcessHandle{ctx: m.ctx, repo: repo}
 }
 
-// ProcessHandle wraps a process.ProcessRepository as the script-visible handle.
+// ProcessHandle wraps a spawn.ProcessRepository as the script-visible handle.
 type ProcessHandle struct {
 	ctx  context.Context
-	repo process.ProcessRepository
+	repo spawn.ProcessRepository
 
 	cancelOnce sync.Once
 	cancelDone chan struct{}
@@ -130,7 +130,7 @@ func (h *ProcessHandle) Signal(name string) error {
 	return h.repo.Signal(sig)
 }
 
-// Kill force-terminates the process.
+// Kill force-terminates the spawn.
 func (h *ProcessHandle) Kill() error {
 	return h.repo.Kill()
 }
@@ -161,7 +161,7 @@ func parseSignal(name string) (os.Signal, bool) {
 // process.capture. OnStdout/OnStderr are optional per-line streaming callbacks
 // (delivered after the process completes); Check throws on a non-zero exit.
 type runOpts struct {
-	// Name is an optional label for the spawned process.
+	// Name is an optional label for the spawned spawn.
 	Name string
 	// Process holds the executable configuration.
 	Process domain.Process

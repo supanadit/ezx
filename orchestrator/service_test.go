@@ -17,12 +17,12 @@ import (
 	"github.com/supanadit/ezx/internal/repository/posix"
 	"github.com/supanadit/ezx/logger"
 	"github.com/supanadit/ezx/pkg/exit"
-	"github.com/supanadit/ezx/process"
 	"github.com/supanadit/ezx/rotator"
+	"github.com/supanadit/ezx/spawn"
 )
 
-// fakeProc implements process.ProcessRepository for testing. It records start
-// order and exit codes, and never actually spawns a process.
+// fakeProc implements spawn.ProcessRepository for testing. It records start
+// order and exit codes, and never actually spawns a spawn.
 type fakeProc struct {
 	name     string
 	mu       sync.Mutex
@@ -118,7 +118,7 @@ func (r *recordingLogger) contains(substr string) bool {
 // newTestService wires fakes into a Service.
 func newTestService(procs map[string]*fakeProc) *Service {
 	return NewService(
-		func(node domain.ProcessNode) process.ProcessRepository {
+		func(node domain.ProcessNode) spawn.ProcessRepository {
 			return procs[node.Name]
 		},
 		&fakeLogger{},
@@ -127,7 +127,7 @@ func newTestService(procs map[string]*fakeProc) *Service {
 	)
 }
 
-// fakeExec records Exec calls instead of replacing the test process. A real
+// fakeExec records Exec calls instead of replacing the test spawn. A real
 // syscall.Exec would terminate the test binary, so the exec path is only
 // observable through this port.
 type fakeExec struct {
@@ -152,13 +152,13 @@ func (f *fakeExec) count() int {
 
 // newTestServiceWithExec wires a fake exec port alongside the real provisioning
 // and arg-building adapters, so exec-mode decisions can be asserted without
-// replacing the test process.
+// replacing the test spawn.
 func newTestServiceWithExec(procs map[string]*fakeProc) (*Service, *fakeExec) {
 	ex := &fakeExec{}
 	d := testDeps()
 	d.Exec = ex
 	return NewService(
-		func(node domain.ProcessNode) process.ProcessRepository {
+		func(node domain.ProcessNode) spawn.ProcessRepository {
 			return procs[node.Name]
 		},
 		&fakeLogger{},
@@ -178,7 +178,7 @@ func testDeps() Deps {
 
 var _ logger.Logger = (*fakeLogger)(nil)
 var _ logger.Logger = (*recordingLogger)(nil)
-var _ process.ProcessRepository = (*fakeProc)(nil)
+var _ spawn.ProcessRepository = (*fakeProc)(nil)
 
 // TestRunOptionalChildNonFatal verifies that an Optional child that exits
 // non-zero does NOT cancel the parent tree and does not surface an error from
@@ -538,7 +538,7 @@ func TestRunRestartsOnFailure(t *testing.T) {
 	var mu sync.Mutex
 	handles := 0
 	svc := NewService(
-		func(node domain.ProcessNode) process.ProcessRepository {
+		func(node domain.ProcessNode) spawn.ProcessRepository {
 			mu.Lock()
 			handles++
 			mu.Unlock()
@@ -685,7 +685,7 @@ func TestLoneLeafExecDefaultOptIn(t *testing.T) {
 			{Name: "svc", Process: domain.Process{BinaryPath: "/bin/true"}},
 		},
 	})
-	// The fake Exec records the call instead of replacing the test process.
+	// The fake Exec records the call instead of replacing the test spawn.
 	if ex.count() == 0 {
 		t.Fatalf("execDefault:true lone leaf should have been exec'd")
 	}
@@ -1267,7 +1267,7 @@ func TestOneshotRestartRetriesThenSucceeds(t *testing.T) {
 	var mu sync.Mutex
 	attempts := 0
 	svc := NewService(
-		func(node domain.ProcessNode) process.ProcessRepository {
+		func(node domain.ProcessNode) spawn.ProcessRepository {
 			mu.Lock()
 			attempts++
 			code := 0
@@ -1386,7 +1386,7 @@ func TestOneshotInitDAGExecFiresAfterOneshots(t *testing.T) {
 	svc := newTestService(procs)
 
 	// Simulate a still-supervised long-running sibling so the exec node errors
-	// (hasActiveSiblings guard) instead of replacing the test process.
+	// (hasActiveSiblings guard) instead of replacing the test spawn.
 	svc.beginActive()
 
 	chain := domain.ProcessChain{Nodes: []domain.ProcessNode{
@@ -1422,7 +1422,7 @@ func TestReadinessSuccessIsLogged(t *testing.T) {
 	procs := map[string]*fakeProc{"svc": newFakeProc("svc", 0, nil)}
 	log := &recordingLogger{}
 	svc := NewService(
-		func(node domain.ProcessNode) process.ProcessRepository { return procs[node.Name] },
+		func(node domain.ProcessNode) spawn.ProcessRepository { return procs[node.Name] },
 		log, nil, testDeps(),
 	)
 
@@ -1632,7 +1632,7 @@ func TestDAGDiamond(t *testing.T) {
 func TestDAGOptionalDepFailureSkipsDependents(t *testing.T) {
 	startC := make(chan string, 10)
 	svc := NewService(
-		func(node domain.ProcessNode) process.ProcessRepository {
+		func(node domain.ProcessNode) spawn.ProcessRepository {
 			if node.Name == "b" {
 				return &failingStartProc{name: node.Name}
 			}
@@ -1822,7 +1822,7 @@ func TestDAGMixedEdgeWaitModes(t *testing.T) {
 	b := &blockingProc{name: "b", startC: startC, done: make(chan struct{})}
 	c := &blockingProc{name: "c", startC: startC, done: make(chan struct{})}
 	svc := NewService(
-		func(node domain.ProcessNode) process.ProcessRepository {
+		func(node domain.ProcessNode) spawn.ProcessRepository {
 			switch node.Name {
 			case "a":
 				return a
@@ -1952,7 +1952,7 @@ func TestDAGExitEdgeLongRunningNeverExits(t *testing.T) {
 	blocking := &blockingProc{name: "svc", startC: startC, done: make(chan struct{})}
 	app := newFakeProc("app", 0, startC)
 	svc := NewService(
-		func(node domain.ProcessNode) process.ProcessRepository {
+		func(node domain.ProcessNode) spawn.ProcessRepository {
 			if node.Name == "svc" {
 				return blocking
 			}

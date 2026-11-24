@@ -5,11 +5,6 @@ import (
 	"time"
 )
 
-// mustParse builds a time in UTC from the given components.
-func mustTime(y int, mo time.Month, d, h, min int) time.Time {
-	return time.Date(y, mo, d, h, min, 0, 0, time.UTC)
-}
-
 func TestCronMatch(t *testing.T) {
 	tests := []struct {
 		name string

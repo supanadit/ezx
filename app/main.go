@@ -24,9 +24,9 @@ import (
 	"github.com/supanadit/ezx/logger"
 	"github.com/supanadit/ezx/orchestrator"
 	"github.com/supanadit/ezx/pkg/exit"
-	"github.com/supanadit/ezx/process"
 	"github.com/supanadit/ezx/rotator"
 	"github.com/supanadit/ezx/runtime"
+	"github.com/supanadit/ezx/spawn"
 )
 
 func main() {
@@ -178,7 +178,7 @@ func registerRootCmd(rootCmd *cobra.Command, lc fx.Lifecycle) {
 // provideProcessFactory provides the per-node process factory used by the
 // orchestrator.
 func provideProcessFactory(reaper *posix.Reaper) orchestrator.ProcessFactory {
-	return func(node domain.ProcessNode) process.ProcessRepository {
+	return func(node domain.ProcessNode) spawn.ProcessRepository {
 		return posix.NewProcessRepository(node, reaper)
 	}
 }
@@ -186,7 +186,7 @@ func provideProcessFactory(reaper *posix.Reaper) orchestrator.ProcessFactory {
 // provideScriptFactory provides the same per-node process factory typed for
 // the script delivery, whose ProcessFactory is a distinct named type.
 func provideScriptFactory(reaper *posix.Reaper) script.ProcessFactory {
-	return func(node domain.ProcessNode) process.ProcessRepository {
+	return func(node domain.ProcessNode) spawn.ProcessRepository {
 		return posix.NewProcessRepository(node, reaper)
 	}
 }

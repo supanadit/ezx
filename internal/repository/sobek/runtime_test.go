@@ -5,14 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/labstack/echo/v4"
-	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/internal/repository/posix"
-	"github.com/supanadit/ezx/internal/script"
-	"github.com/supanadit/ezx/logger"
-	"github.com/supanadit/ezx/orchestrator"
-	"github.com/supanadit/ezx/process"
-	"github.com/supanadit/ezx/runtime"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,6 +13,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/labstack/echo/v4"
+	"github.com/supanadit/ezx/domain"
+	"github.com/supanadit/ezx/internal/repository/posix"
+	"github.com/supanadit/ezx/internal/script"
+	"github.com/supanadit/ezx/logger"
+	"github.com/supanadit/ezx/orchestrator"
+	"github.com/supanadit/ezx/runtime"
+	"github.com/supanadit/ezx/spawn"
 )
 
 // registerTestHostModule wires the aggregate ezx host module into reg using
@@ -62,7 +63,7 @@ func buildTestEngine(t *testing.T) (*Engine, *bytes.Buffer) {
 	var buf bytes.Buffer
 	log := posix.NewLogger()
 	log.SetOutput(&buf)
-	registerTestHostModule(testHostDeps{reg: reg, ctx: context.Background(), log: log, factory: func(node domain.ProcessNode) process.ProcessRepository {
+	registerTestHostModule(testHostDeps{reg: reg, ctx: context.Background(), log: log, factory: func(node domain.ProcessNode) spawn.ProcessRepository {
 		return posix.NewProcessRepository(node, nil)
 	}, orch: nil, router: nil})
 	return NewEngine(reg), &buf
@@ -159,7 +160,7 @@ func buildTestEngineWithRouterCtx(t *testing.T, ctx context.Context, router *ech
 	var buf bytes.Buffer
 	log := posix.NewLogger()
 	log.SetOutput(&buf)
-	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: func(node domain.ProcessNode) process.ProcessRepository {
+	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: func(node domain.ProcessNode) spawn.ProcessRepository {
 		return posix.NewProcessRepository(node, nil)
 	}, orch: nil, router: router})
 	return NewEngine(reg), &buf
@@ -282,8 +283,8 @@ func TestScriptYamlBuild(t *testing.T) {
 	}
 }
 
-// e2eFakeProc is a process.ProcessRepository that records starts to a channel
-// instead of running a real OS process.
+// e2eFakeProc is a spawn.ProcessRepository that records starts to a channel
+// instead of running a real OS spawn.
 type e2eFakeProc struct {
 	name   string
 	startC chan string
@@ -319,7 +320,7 @@ func TestScriptEndToEndManualTrigger(t *testing.T) {
 
 	// Shared factory: both the orchestrator and process.spawn return recording
 	// fakes so we can observe the scheduled node's process start.
-	factory := func(node domain.ProcessNode) process.ProcessRepository {
+	factory := func(node domain.ProcessNode) spawn.ProcessRepository {
 		return &e2eFakeProc{name: node.Name, startC: startC, done: make(chan struct{})}
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
@@ -482,7 +483,7 @@ func TestScriptEnvIntBoolList(t *testing.T) {
 }
 
 // TestScriptSchedulerEvery verifies scheduler.every returns a valid
-// SchedulerConfig and that a callback tick does not spawn a process.
+// SchedulerConfig and that a callback tick does not spawn a spawn.
 func TestScriptSchedulerEvery(t *testing.T) {
 	startC := make(chan string, 8)
 	router := echo.New()
@@ -490,7 +491,7 @@ func TestScriptSchedulerEvery(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	factory := func(node domain.ProcessNode) process.ProcessRepository {
+	factory := func(node domain.ProcessNode) spawn.ProcessRepository {
 		return &e2eFakeProc{name: node.Name, startC: startC, done: make(chan struct{})}
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
@@ -527,7 +528,7 @@ func TestScriptSchedulerEvery(t *testing.T) {
 		t.Fatal("Trigger(every-job) returned false")
 	}
 
-	// A callback tick must NOT spawn a process. Give the tick a moment.
+	// A callback tick must NOT spawn a spawn. Give the tick a moment.
 	time.Sleep(50 * time.Millisecond)
 	select {
 	case n := <-startC:
@@ -558,7 +559,7 @@ func TestScriptLifecycleCallbacks(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	factory := func(node domain.ProcessNode) process.ProcessRepository {
+	factory := func(node domain.ProcessNode) spawn.ProcessRepository {
 		return &e2eFakeProc{name: node.Name, startC: make(chan string, 8), done: make(chan struct{})}
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
@@ -609,7 +610,7 @@ func TestScriptReadinessFunc(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	factory := func(node domain.ProcessNode) process.ProcessRepository {
+	factory := func(node domain.ProcessNode) spawn.ProcessRepository {
 		return &e2eFakeProc{name: node.Name, startC: startC, done: make(chan struct{})}
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
@@ -691,7 +692,7 @@ func runChainBinding(t *testing.T, src string) (order []string, runErr error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	factory := func(node domain.ProcessNode) process.ProcessRepository {
+	factory := func(node domain.ProcessNode) spawn.ProcessRepository {
 		return &e2eFakeProc{name: node.Name, startC: startC, done: make(chan struct{})}
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
@@ -989,7 +990,7 @@ func runRealChainBinding(t *testing.T, src string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	factory := func(node domain.ProcessNode) process.ProcessRepository {
+	factory := func(node domain.ProcessNode) spawn.ProcessRepository {
 		return posix.NewProcessRepository(node, nil)
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
@@ -1079,7 +1080,7 @@ func TestChainBindingLogRotate(t *testing.T) {
 	defer cancel()
 
 	var captured domain.ProcessNode
-	factory := func(node domain.ProcessNode) process.ProcessRepository {
+	factory := func(node domain.ProcessNode) spawn.ProcessRepository {
 		captured = node
 		return posix.NewProcessRepository(node, nil)
 	}
@@ -1144,7 +1145,7 @@ func TestChainBindingLogRotateInvalid(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	factory := func(node domain.ProcessNode) process.ProcessRepository {
+	factory := func(node domain.ProcessNode) spawn.ProcessRepository {
 		return posix.NewProcessRepository(node, nil)
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
@@ -1302,7 +1303,7 @@ func TestParallelNodeCallbacksAreSerialized(t *testing.T) {
 	const nodes = 8
 
 	log := posix.NewLogger()
-	factory := func(node domain.ProcessNode) process.ProcessRepository {
+	factory := func(node domain.ProcessNode) spawn.ProcessRepository {
 		return posix.NewProcessRepository(node, nil)
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())

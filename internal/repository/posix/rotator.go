@@ -1,4 +1,4 @@
-// Package logrotate is the adapter that rotates log files the supervised
+// Package posix is the adapter that rotates log files the supervised
 // process writes itself. It watches the configured log directories with
 // fsnotify and rotates a file when a write pushes it past its threshold, then
 // renames it and sends the configured reopen signal to the process. It

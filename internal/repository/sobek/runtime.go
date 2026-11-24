@@ -3,16 +3,17 @@ package sobek
 import (
 	"context"
 	"fmt"
-	esbuild "github.com/evanw/esbuild/pkg/api"
-	"github.com/grafana/sobek"
-	"github.com/ohayocorp/sobek_nodejs/require"
-	"github.com/supanadit/ezx/runtime"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
 	"unicode"
+
+	esbuild "github.com/evanw/esbuild/pkg/api"
+	"github.com/grafana/sobek"
+	"github.com/ohayocorp/sobek_nodejs/require"
+	"github.com/supanadit/ezx/runtime"
 )
 
 // Engine implements the runtime.Engine Port using sobek. It binds host modules

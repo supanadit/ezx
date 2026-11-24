@@ -3,7 +3,7 @@
 // to that process once started — mirroring os/exec.Cmd (construct, Start, then
 // Wait/Signal/Kill). The tree-walk and lifecycle orchestration that composes
 // multiple processes lives in the orchestrator package, not here.
-package process
+package spawn
 
 import (
 	"context"

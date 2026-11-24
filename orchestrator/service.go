@@ -16,8 +16,8 @@ import (
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/logger"
 	"github.com/supanadit/ezx/pkg/exit"
-	"github.com/supanadit/ezx/process"
 	"github.com/supanadit/ezx/rotator"
+	"github.com/supanadit/ezx/spawn"
 )
 
 // HealthService is the readiness port the supervisor drives (consumer-owned).
@@ -29,7 +29,7 @@ type HealthService interface {
 
 // ProcessFactory constructs a ProcessRepository handle for a ProcessNode. It is
 // injected so the orchestrator never imports a concrete driver.
-type ProcessFactory func(node domain.ProcessNode) process.ProcessRepository
+type ProcessFactory func(node domain.ProcessNode) spawn.ProcessRepository
 
 // Service is the supervisor. It composes the module Ports to run a ProcessChain.
 type Service struct {
@@ -106,10 +106,10 @@ func (s *Service) SetRotator(f rotator.Factory) {
 // pass never signals a reaped (and possibly reused) PID.
 type liveTarget struct {
 	mu   sync.Mutex
-	proc process.ProcessRepository
+	proc spawn.ProcessRepository
 }
 
-func (t *liveTarget) set(p process.ProcessRepository) {
+func (t *liveTarget) set(p spawn.ProcessRepository) {
 	t.mu.Lock()
 	t.proc = p
 	t.mu.Unlock()
@@ -581,14 +581,14 @@ func (s *Service) runSingleNode(ctx context.Context, e *nodeEntry, co *coordinat
 		return s.runOneshot(ctx, e, co)
 	}
 
-	// Provision files before starting the process.
+	// Provision files before starting the spawn.
 	if err := s.deps.Files.Provision(node.Files); err != nil {
 		s.log.Error("[%s] file provisioning failed: %v", node.Name, err)
 		return err
 	}
 
 	// Build arguments from the process environment, then create the handle so
-	// the enriched arguments reach the spawned process.
+	// the enriched arguments reach the spawned spawn.
 	env := os.Environ()
 	args, err := s.deps.Args.Build(node.Process, env)
 	if err != nil {
@@ -769,14 +769,14 @@ func (s *Service) runSingleNode(ctx context.Context, e *nodeEntry, co *coordinat
 // waits for the oneshot to finish.
 func (s *Service) runOneshot(ctx context.Context, e *nodeEntry, co *coordinator) error {
 	node := e.node
-	// Provision files before starting the process.
+	// Provision files before starting the spawn.
 	if err := s.deps.Files.Provision(node.Files); err != nil {
 		s.log.Error("[%s] file provisioning failed: %v", node.Name, err)
 		return err
 	}
 
 	// Build arguments from the process environment, then create the handle so
-	// the enriched arguments reach the spawned process.
+	// the enriched arguments reach the spawned spawn.
 	env := os.Environ()
 	args, err := s.deps.Args.Build(node.Process, env)
 	if err != nil {
@@ -980,11 +980,11 @@ func (s *Service) pollReadiness(ctx context.Context, probe *domain.Probe) {
 // supervise waits for the process, applying the restart policy and handling
 // graceful drain on context cancellation. rotate, when non-nil, is the live
 // target of the node's log-rotation session; it is updated to each restarted
-// handle so rotation keeps signalling the current process.
+// handle so rotation keeps signalling the current spawn.
 type superviseDeps struct {
 	ctx    context.Context
 	node   domain.ProcessNode
-	proc   process.ProcessRepository
+	proc   spawn.ProcessRepository
 	co     *coordinator
 	rotate *liveTarget
 }
@@ -1341,7 +1341,7 @@ func (s *Service) triggerFor(name string) *domain.Trigger {
 // signaling — even when ctx is already cancelled (e.g. a parent process exited
 // and cancelled the node context, so its supervised children must still drain
 // cleanly) — rather than returning ctx.Err() immediately.
-func (s *Service) drain(ctx context.Context, proc process.ProcessRepository, cfg domain.ShutdownConfig) error {
+func (s *Service) drain(ctx context.Context, proc spawn.ProcessRepository, cfg domain.ShutdownConfig) error {
 	if err := proc.Signal(cfg.Signal); err != nil {
 		s.log.Warn("signal failed: %v", err)
 	}
@@ -1379,7 +1379,7 @@ type ArgBuilder interface {
 	Build(p domain.Process, environ []string) ([]string, error)
 }
 
-// ProcessExecer replaces the current process image with a node's process.
+// ProcessExecer replaces the current process image with a node's spawn.
 type ProcessExecer interface {
 	Exec(p domain.Process, env []string) error
 }
