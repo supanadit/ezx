@@ -1,7 +1,5 @@
 package domain
 
-import "fmt"
-
 // WaitMode is how a dependent waits for a dependency edge.
 type WaitMode string
 
@@ -197,98 +195,8 @@ type ProcessChain struct {
 // A node that sets both Children and DependsOn (or DependsOnEdges) is rejected
 // (ambiguous). The orchestrator consumes only the canonical Edges. The
 // chain-level Gate is carried through unchanged.
-func (c ProcessChain) Normalized() (ProcessChain, error) {
-	var nodes []ProcessNode
-	if len(c.Nodes) > 0 {
-		nodes = make([]ProcessNode, len(c.Nodes))
-		copy(nodes, c.Nodes)
-	} else {
-		var walk func(n ProcessNode, parentName string) error
-		walk = func(n ProcessNode, parentName string) error {
-			if len(n.Children) > 0 && len(n.DependsOn) > 0 {
-				return fmt.Errorf("node %q sets both Children and DependsOn", n.Name)
-			}
-			if len(n.Children) > 0 && len(n.DependsOnEdges) > 0 {
-				return fmt.Errorf("node %q sets both Children and DependsOnEdges", n.Name)
-			}
-			children := n.Children
-			if parentName != "" {
-				if len(n.DependsOnEdges) > 0 {
-					w := WaitStarted
-					if n.NeedParentReady {
-						w = WaitReady
-					}
-					n.DependsOnEdges = append(n.DependsOnEdges, Dependency{Name: parentName, WaitFor: w})
-				} else {
-					n.DependsOn = append(n.DependsOn, parentName)
-				}
-			}
-			n.Children = nil // flat form carries edges only via DependsOn/DependsOnEdges
-			nodes = append(nodes, n)
-			for _, child := range children {
-				if err := walk(child, n.Name); err != nil {
-					return err
-				}
-			}
-			return nil
-		}
-		for _, root := range c.Roots {
-			if err := walk(root, ""); err != nil {
-				return ProcessChain{}, err
-			}
-		}
-	}
-	// Derive the canonical edges for every node from its dependency form.
-	for i := range nodes {
-		edges, err := nodes[i].canonicalEdges()
-		if err != nil {
-			return ProcessChain{}, err
-		}
-		nodes[i].Edges = edges
-	}
-	// ExecDefault is a chain-level policy, not a per-node one: carry it
-	// through normalization so the orchestrator can honour an explicit opt-out
-	// of the implicit lone-node exec.
-	return ProcessChain{Nodes: nodes, ExecDefault: c.ExecDefault, Gate: c.Gate}, nil
-}
 
 // canonicalEdges derives the canonical Edge list for a node from either
 // DependsOn+NeedParentReady or DependsOnEdges. DependsOn and DependsOnEdges are
 // mutually exclusive; an unknown waitFor is an error naming the node and edge.
 // An omitted WaitFor defaults to WaitStarted.
-func (n ProcessNode) canonicalEdges() ([]Edge, error) {
-	if len(n.DependsOn) > 0 && len(n.DependsOnEdges) > 0 {
-		return nil, fmt.Errorf("node %q sets both dependsOn and dependsOnEdges", n.Name)
-	}
-	if len(n.DependsOnEdges) > 0 {
-		edges := make([]Edge, 0, len(n.DependsOnEdges))
-		for _, d := range n.DependsOnEdges {
-			w := d.WaitFor
-			if w == "" {
-				w = WaitStarted
-			}
-			if !isValidWaitMode(w) {
-				return nil, fmt.Errorf("node %q: edge %q has unknown waitFor %q", n.Name, d.Name, d.WaitFor)
-			}
-			edges = append(edges, Edge{Name: d.Name, WaitFor: w})
-		}
-		return edges, nil
-	}
-	edges := make([]Edge, 0, len(n.DependsOn))
-	for _, name := range n.DependsOn {
-		w := WaitStarted
-		if n.NeedParentReady {
-			w = WaitReady
-		}
-		edges = append(edges, Edge{Name: name, WaitFor: w})
-	}
-	return edges, nil
-}
-
-func isValidWaitMode(w WaitMode) bool {
-	switch w {
-	case WaitStarted, WaitReady, WaitExit:
-		return true
-	}
-	return false
-}

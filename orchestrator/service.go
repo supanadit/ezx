@@ -148,11 +148,11 @@ func (t *liveTarget) Signal(sig os.Signal) error {
 // keeps the exec default. The first fatal (non-Optional) node failure cancels
 // the whole chain and is returned as the Run error.
 func (s *Service) Run(ctx context.Context, chain domain.ProcessChain) error {
-	norm, err := chain.Normalized()
+	norm, err := s.deps.Chain.Normalize(chain)
 	if err != nil {
 		return err
 	}
-	if err := domain.ValidateChain(norm); err != nil {
+	if err := s.deps.Chain.Validate(norm); err != nil {
 		return err
 	}
 	return s.runDAG(ctx, norm)
@@ -1400,6 +1400,12 @@ type CronParser interface {
 	Parse(expr string) (next func(after time.Time) time.Time, err error)
 }
 
+// ChainService normalizes and validates a chain before the supervisor runs it.
+type ChainService interface {
+	Normalize(c domain.ProcessChain) (domain.ProcessChain, error)
+	Validate(c domain.ProcessChain) error
+}
+
 // Deps bundles the driven-side ports the supervisor needs.
 type Deps struct {
 	Files   FileProvisioner
@@ -1408,4 +1414,5 @@ type Deps struct {
 	Probes  ProbeChecker
 	Signals SignalForwarder
 	Cron    CronParser
+	Chain   ChainService
 }

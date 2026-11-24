@@ -22,6 +22,11 @@ func realProcFactory() ProcessFactory {
 	}
 }
 
+type fakeChainService struct{}
+
+func (fakeChainService) Normalize(c domain.ProcessChain) (domain.ProcessChain, error) { return c, nil }
+func (fakeChainService) Validate(c domain.ProcessChain) error                         { return nil }
+
 func TestProcessRunReturnsExitCode(t *testing.T) {
 	m := NewProcessModule(processModuleDeps{ctx: context.Background(), factory: realProcFactory(), execer: posix.NewAdapter(), inv: nil, gate: nil})
 

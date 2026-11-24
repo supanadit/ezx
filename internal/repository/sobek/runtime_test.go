@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/supanadit/ezx/chain"
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/internal/repository/posix"
 	"github.com/supanadit/ezx/internal/script"
@@ -40,17 +41,18 @@ func registerTestHostModule(d testHostDeps) {
 	adapter := posix.NewAdapter()
 	reg.Register("ezx", func(b runtime.Binder) any {
 		return script.NewEzxModule(script.Deps{
-			Ctx:       ctx,
-			Log:       log,
-			Proc:      factory,
-			Execer:    adapter,
-			Editors:   adapter,
-			Probes:    adapter,
-			Chain:     orch,
-			Sched:     orch,
-			Routes:    router,
-			Callbacks: b.Invoker(),
-			Gate:      b.Gate(),
+			Ctx:          ctx,
+			Log:          log,
+			Proc:         factory,
+			Execer:       adapter,
+			Editors:      adapter,
+			Probes:       adapter,
+			Chain:        orch,
+			ChainService: chain.NewService(),
+			Sched:        orch,
+			Routes:       router,
+			Callbacks:    b.Invoker(),
+			Gate:         b.Gate(),
 		})
 	})
 }
@@ -956,9 +958,15 @@ func TestChainBindingOneshotOnStartRuns(t *testing.T) {
 
 // testOrchestratorDeps supplies the supervisor's driven-side ports backed by
 // the real OS adapter for the JS chain tests.
+
+type fakeChainService struct{}
+
+func (fakeChainService) Normalize(c domain.ProcessChain) (domain.ProcessChain, error) { return c, nil }
+func (fakeChainService) Validate(c domain.ProcessChain) error                         { return nil }
+
 func testOrchestratorDeps() orchestrator.Deps {
 	a := posix.NewAdapter()
-	return orchestrator.Deps{Files: a, Args: a, Exec: a, Probes: a, Signals: a, Cron: a}
+	return orchestrator.Deps{Files: a, Args: a, Exec: a, Probes: a, Signals: a, Cron: a, Chain: chain.NewService()}
 }
 
 func TestLowerName(t *testing.T) {
@@ -1311,12 +1319,13 @@ func TestParallelNodeCallbacksAreSerialized(t *testing.T) {
 	reg := runtime.NewRegistry()
 	reg.Register("ezx", func(b runtime.Binder) any {
 		return script.NewEzxModule(script.Deps{
-			Ctx:       context.Background(),
-			Log:       log,
-			Proc:      factory,
-			Chain:     orch,
-			Callbacks: b.Invoker(),
-			Gate:      b.Gate(),
+			Ctx:          context.Background(),
+			Log:          log,
+			Proc:         factory,
+			Chain:        orch,
+			ChainService: chain.NewService(),
+			Callbacks:    b.Invoker(),
+			Gate:         b.Gate(),
 		})
 	})
 	engine := NewEngine(reg)

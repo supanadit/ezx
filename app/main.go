@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.uber.org/fx"
 
+	"github.com/supanadit/ezx/chain"
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/health"
 	"github.com/supanadit/ezx/internal/repository/posix"
@@ -207,9 +208,11 @@ func provideOrchestratorDeps(a *posix.Adapter) orchestrator.Deps {
 		Exec:    a,
 		Probes:  a,
 		Signals: a,
-		Cron:    a,
+		Chain:   chain.NewService(),
 	}
 }
+
+func provideChainService() script.ChainService { return chain.NewService() }
 
 // wireLogRotator installs the rotation factory on the supervisor. It is a
 // setter (not a constructor parameter) so existing construction sites are
@@ -232,18 +235,19 @@ func registerHostModules(
 ) {
 	reg.Register("ezx", func(b runtime.Binder) any {
 		return script.NewEzxModule(script.Deps{
-			Ctx:       ctx,
-			Log:       log,
-			Proc:      factory,
-			Execer:    adapter,
-			Editors:   adapter,
-			Probes:    adapter,
-			Chain:     orch,
-			Ready:     ready,
-			Sched:     orch,
-			Routes:    e,
-			Callbacks: b.Invoker(),
-			Gate:      b.Gate(),
+			Ctx:          ctx,
+			Log:          log,
+			Proc:         factory,
+			Execer:       adapter,
+			Editors:      adapter,
+			Probes:       adapter,
+			Chain:        orch,
+			ChainService: chain.NewService(),
+			Ready:        ready,
+			Sched:        orch,
+			Routes:       e,
+			Callbacks:    b.Invoker(),
+			Gate:         b.Gate(),
 		})
 	})
 }

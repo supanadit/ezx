@@ -15,6 +15,12 @@ type ChainRunner interface {
 	Run(ctx context.Context, chain domain.ProcessChain) error
 }
 
+// ChainService normalizes and validates a process chain (consumer-owned port).
+type ChainService interface {
+	Normalize(c domain.ProcessChain) (domain.ProcessChain, error)
+	Validate(c domain.ProcessChain) error
+}
+
 // ChainModule exposes ezx.chain: run(chain) runs a declarative process graph via
 // the orchestrator supervisor. It is the optional high-level helper — scripts
 // may use it instead of manually orchestrating with process.spawn. It carries
@@ -28,16 +34,17 @@ type ChainRunner interface {
 // to the single-threaded VM while the script is suspended instead of racing a
 // live script frame.
 type ChainModule struct {
-	ctx  context.Context
-	svc  ChainRunner
-	gate runtime.Gate
+	ctx      context.Context
+	svc      ChainRunner
+	gate     runtime.Gate
+	chainSvc ChainService
 }
 
 // NewChainModule returns a ChainModule backed by the given runner,
 // cancelling the running chain when ctx is cancelled. gate is the scripting
 // engine's callback gate; it may be nil when the engine cannot call back.
-func NewChainModule(ctx context.Context, svc ChainRunner, gate runtime.Gate) *ChainModule {
-	return &ChainModule{ctx: ctx, svc: svc, gate: gate}
+func NewChainModule(ctx context.Context, svc ChainRunner, gate runtime.Gate, chainSvc ChainService) *ChainModule {
+	return &ChainModule{ctx: ctx, svc: svc, gate: gate, chainSvc: chainSvc}
 }
 
 // Run executes the given ProcessChain, supervising its full dependency graph.
@@ -47,11 +54,11 @@ func NewChainModule(ctx context.Context, svc ChainRunner, gate runtime.Gate) *Ch
 // coordination. Validation errors (cycles, unknown deps, exec restrictions, …)
 // surface to the script.
 func (m *ChainModule) Run(chain domain.ProcessChain) error {
-	norm, err := chain.Normalized()
+	norm, err := m.chainSvc.Normalize(chain)
 	if err != nil {
 		return err
 	}
-	if err := domain.ValidateChain(norm); err != nil {
+	if err := m.chainSvc.Validate(norm); err != nil {
 		return err
 	}
 	if m.gate != nil {

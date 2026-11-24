@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/supanadit/ezx/chain"
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/internal/repository/posix"
 	"github.com/supanadit/ezx/logger"
@@ -173,7 +174,7 @@ var _ ProcessExecer = (*fakeExec)(nil)
 // adapter (the orchestrator tests exercise real provisioning/arg-building).
 func testDeps() Deps {
 	a := posix.NewAdapter()
-	return Deps{Files: a, Args: a, Exec: a, Probes: a, Signals: a, Cron: a}
+	return Deps{Files: a, Args: a, Exec: a, Probes: a, Signals: a, Cron: a, Chain: chain.NewService()}
 }
 
 var _ logger.Logger = (*fakeLogger)(nil)

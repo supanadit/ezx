@@ -29,6 +29,8 @@ type Deps struct {
 	Probes ProbeChecker
 	// Chain runs declarative process trees for ezx.chain (may be nil).
 	Chain ChainRunner
+	// ChainService normalizes/validates chains before running them.
+	ChainService ChainService
 	// Ready flips the readiness state surfaced by /readyz (may be nil).
 	Ready Readiness
 	// Sched triggers and observes scheduled nodes (may be nil).
@@ -74,7 +76,7 @@ func NewEzxModule(d Deps) *EzxModule {
 		Editor:    NewEditorModule(d.Editors),
 		Process:   NewProcessModule(processModuleDeps{ctx: d.Ctx, factory: d.Proc, execer: d.Execer, inv: d.Callbacks, gate: d.Gate}),
 		Log:       NewLogModule(d.Log),
-		Chain:     NewChainModule(d.Ctx, d.Chain, d.Gate),
+		Chain:     NewChainModule(d.Ctx, d.Chain, d.Gate, d.ChainService),
 		FS:        NewFSModule(),
 		Net:       NewNetModule(d.Ctx),
 		Crypto:    NewCryptoModule(),
