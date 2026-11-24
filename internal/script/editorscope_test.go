@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/supanadit/ezx/internal/repository/posix"
+	"github.com/supanadit/ezx/internal/testutil"
 )
 
 // writeFile writes content to dir/name and returns the path.
@@ -33,7 +33,7 @@ func TestEditorPropertyInPlace(t *testing.T) {
 		"",
 	}, "\n"))
 
-	ed := NewEditorModule(posix.NewAdapter()).Open(target)
+	ed := NewEditorModule(testutil.NewAdapter()).Open(target)
 	if err := ed.Property("DocumentRoot", `"/var/www/html"`); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestEditorPropertyInPlace(t *testing.T) {
 func TestEditorPropertyAppendsWhenAbsent(t *testing.T) {
 	dir := t.TempDir()
 	target := writeFile(t, dir, "conf", "a 1\n")
-	ed := NewEditorModule(posix.NewAdapter()).Open(target)
+	ed := NewEditorModule(testutil.NewAdapter()).Open(target)
 	if err := ed.Property("b", "2"); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestEditorWrapSection(t *testing.T) {
 	dir := t.TempDir()
 	target := writeFile(t, dir, "httpd.conf", "ServerRoot \"/usr/local/apache2\"\n")
 
-	ed := NewEditorModule(posix.NewAdapter()).Open(target)
+	ed := NewEditorModule(testutil.NewAdapter()).Open(target)
 	rewrite, err := ed.Wrap("<IfModule mod_rewrite.c>", "</IfModule>")
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +130,7 @@ func TestEditorSectionMarkers(t *testing.T) {
 	dir := t.TempDir()
 	target := writeFile(t, dir, ".htaccess", "")
 
-	ed := NewEditorModule(posix.NewAdapter()).Open(target)
+	ed := NewEditorModule(testutil.NewAdapter()).Open(target)
 	wp, err := ed.SectionNamed("wordpress", "# BEGIN WordPress", "# END WordPress")
 	if err != nil {
 		t.Fatal(err)
@@ -166,7 +166,7 @@ func TestEditorSectionMarkers(t *testing.T) {
 func TestEditorDefaultSectionMarkers(t *testing.T) {
 	dir := t.TempDir()
 	target := writeFile(t, dir, "conf", "")
-	ed := NewEditorModule(posix.NewAdapter()).Open(target)
+	ed := NewEditorModule(testutil.NewAdapter()).Open(target)
 	s, err := ed.Section("mydb")
 	if err != nil {
 		t.Fatal(err)
@@ -184,7 +184,7 @@ func TestEditorDefaultSectionMarkers(t *testing.T) {
 func TestEditorSeparatorOption(t *testing.T) {
 	dir := t.TempDir()
 	target := writeFile(t, dir, "postgresql.conf", "listen_addresses = '*'\n")
-	ed := NewEditorModule(posix.NewAdapter()).Open(target, EditorOptions{Separator: " = "})
+	ed := NewEditorModule(testutil.NewAdapter()).Open(target, EditorOptions{Separator: " = "})
 	if err := ed.Property("port", "5432"); err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestEditorSeparatorOption(t *testing.T) {
 func TestEditorKeyAnchoring(t *testing.T) {
 	dir := t.TempDir()
 	target := writeFile(t, dir, "conf", "UserDir disabled\nUser daemon\n")
-	ed := NewEditorModule(posix.NewAdapter()).Open(target)
+	ed := NewEditorModule(testutil.NewAdapter()).Open(target)
 	if err := ed.Property("User", "www-data"); err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +229,7 @@ func TestEditorLineInPlace(t *testing.T) {
 		"</Directory>",
 		"",
 	}, "\n"))
-	ed := NewEditorModule(posix.NewAdapter()).Open(target)
+	ed := NewEditorModule(testutil.NewAdapter()).Open(target)
 	if err := ed.Line(`^\s*<Directory\s+"`, `<Directory "/var/www/html">`); err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +250,7 @@ func TestEditorFragment(t *testing.T) {
 	php := writeFile(t, dir, "https.php", "<?php\nif ( $proto === 'https' ) {\n    $_SERVER['HTTPS'] = 'on';\n}\n")
 	cfg := writeFile(t, dir, "wp-config.php", "<?php\n// body\n")
 
-	ed := NewEditorModule(posix.NewAdapter()).Open(cfg, EditorOptions{Comment: "//"})
+	ed := NewEditorModule(testutil.NewAdapter()).Open(cfg, EditorOptions{Comment: "//"})
 	if err := ed.Fragment("https", php, FragmentOptions{After: `^<\?php`}); err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +287,7 @@ func TestEditorFragment(t *testing.T) {
 func TestEditorDefine(t *testing.T) {
 	dir := t.TempDir()
 	cfg := writeFile(t, dir, "wp-config.php", "<?php\ndefine('WP_DEBUG', false);\n")
-	ed := NewEditorModule(posix.NewAdapter()).Open(cfg)
+	ed := NewEditorModule(testutil.NewAdapter()).Open(cfg)
 
 	_ = ed.Define("WP_DEBUG", "true")
 	_ = ed.Define("WP_MEMORY_LIMIT", "256M")

@@ -186,7 +186,7 @@ func registerRootCmd(rootCmd *cobra.Command, lc fx.Lifecycle) {
 // provideProcessFactory provides the per-node process factory used by the
 // orchestrator.
 func provideProcessFactory(reaper *posix.Reaper) orchestrator.ProcessFactory {
-	return func(node domain.ProcessNode) orchestrator.ProcessRepository {
+	return func(node domain.ProcessNode) orchestrator.NodeProcess {
 		return posix.NewProcessRepository(node, reaper)
 	}
 }
@@ -202,7 +202,7 @@ func provideScriptFactory(reaper *posix.Reaper) script.ProcessFactory {
 // provideRotatorFactory provides the per-node app-owned log rotator used by the
 // orchestrator for nodes that set logRotate.
 func provideRotatorFactory(log logging.Logger) orchestrator.RotatorFactory {
-	return func() orchestrator.Rotator { return posix.NewRotator(log) }
+	return func() orchestrator.RotationSession { return posix.NewRotator(log) }
 }
 
 // provideOrchestratorDeps satisfies the supervisor's driven-side ports with the

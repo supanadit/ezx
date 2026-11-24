@@ -26,11 +26,11 @@ type HealthService interface {
 	SetReady(ready bool)
 }
 
-// ProcessFactory constructs a ProcessRepository handle for a ProcessNode. It is
+// ProcessFactory constructs a NodeProcess handle for a ProcessNode. It is
 // injected so the orchestrator never imports a concrete driver.
-// ProcessRepository is the consumer-owned port for one node's process handle.
+// NodeProcess is the consumer-owned port for one node's process handle.
 // Any process adapter with this method set satisfies it structurally.
-type ProcessRepository interface {
+type NodeProcess interface {
 	Start(ctx context.Context, env []string, lc domain.LogConfig) error
 	Wait() (int, error)
 	Signal(sig os.Signal) error
@@ -41,15 +41,15 @@ type ProcessRepository interface {
 }
 
 // ProcessFactory constructs the process handle for a node.
-type ProcessFactory func(node domain.ProcessNode) ProcessRepository
+type ProcessFactory func(node domain.ProcessNode) NodeProcess
 
-// Rotator supervises the app-owned log files of one node.
-type Rotator interface {
+// RotationSession supervises the app-owned log files of one node.
+type RotationSession interface {
 	Run(ctx context.Context, cfg domain.LogRotateConfig, target logrotate.Target) error
 }
 
-// RotatorFactory constructs a Rotator.
-type RotatorFactory func() Rotator
+// RotatorFactory constructs a RotationSession.
+type RotatorFactory func() RotationSession
 
 // Service is the supervisor. It composes the module Ports to run a ProcessChain.
 type Service struct {
@@ -126,10 +126,10 @@ func (s *Service) SetRotator(f RotatorFactory) {
 // pass never signals a reaped (and possibly reused) PID.
 type liveTarget struct {
 	mu   sync.Mutex
-	proc ProcessRepository
+	proc NodeProcess
 }
 
-func (t *liveTarget) set(p ProcessRepository) {
+func (t *liveTarget) set(p NodeProcess) {
 	t.mu.Lock()
 	t.proc = p
 	t.mu.Unlock()
@@ -1004,7 +1004,7 @@ func (s *Service) pollReadiness(ctx context.Context, probe *domain.Probe) {
 type superviseDeps struct {
 	ctx    context.Context
 	node   domain.ProcessNode
-	proc   ProcessRepository
+	proc   NodeProcess
 	co     *coordinator
 	rotate *liveTarget
 }
@@ -1055,7 +1055,7 @@ func (s *Service) supervise(d superviseDeps) error {
 				return ctx.Err()
 			case <-time.After(backoff):
 			}
-			// Build a fresh handle: a ProcessRepository is single-use (its Start
+			// Build a fresh handle: a NodeProcess is single-use (its Start
 			// is idempotent), so restarting requires a new one per attempt.
 			proc = s.proc(node)
 			if err := proc.Start(ctx, os.Environ(), s.logConfig(node)); err != nil {
@@ -1160,7 +1160,7 @@ func (s *Service) Scheduled(name string) bool {
 // trigger for the node, and runs a serial loop that fires the node's Process
 // on each cron tick or manual trigger. It blocks until ctx is cancelled, then
 // drains any in-flight tick. All tick processes go through the same reaper-
-// registered ProcessRepository, so they are zombie-safe and drainable.
+// registered NodeProcess, so they are zombie-safe and drainable.
 func (s *Service) runScheduled(ctx context.Context, node domain.ProcessNode) error {
 	cfg := node.Scheduler
 	loc := time.Local
@@ -1361,7 +1361,7 @@ func (s *Service) triggerFor(name string) *trigger {
 // signaling — even when ctx is already cancelled (e.g. a parent process exited
 // and cancelled the node context, so its supervised children must still drain
 // cleanly) — rather than returning ctx.Err() immediately.
-func (s *Service) drain(ctx context.Context, proc ProcessRepository, cfg domain.ShutdownConfig) error {
+func (s *Service) drain(ctx context.Context, proc NodeProcess, cfg domain.ShutdownConfig) error {
 	if err := proc.Signal(cfg.Signal); err != nil {
 		s.log.Warn("signal failed: %v", err)
 	}

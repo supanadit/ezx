@@ -77,7 +77,7 @@ func buildTestEngine(t *testing.T) (*Engine, *bytes.Buffer) {
 	var buf bytes.Buffer
 	log := newTestLogger()
 	log.SetOutput(&buf)
-	registerTestHostModule(testHostDeps{reg: reg, ctx: context.Background(), log: log, factory: func(node domain.ProcessNode) orchestrator.ProcessRepository {
+	registerTestHostModule(testHostDeps{reg: reg, ctx: context.Background(), log: log, factory: func(node domain.ProcessNode) orchestrator.NodeProcess {
 		return posix.NewProcessRepository(node, nil)
 	}, orch: nil, router: nil})
 	return NewEngine(reg), &buf
@@ -174,7 +174,7 @@ func buildTestEngineWithRouterCtx(t *testing.T, ctx context.Context, router *ech
 	var buf bytes.Buffer
 	log := newTestLogger()
 	log.SetOutput(&buf)
-	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: func(node domain.ProcessNode) orchestrator.ProcessRepository {
+	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: func(node domain.ProcessNode) orchestrator.NodeProcess {
 		return posix.NewProcessRepository(node, nil)
 	}, orch: nil, router: router})
 	return NewEngine(reg), &buf
@@ -334,7 +334,7 @@ func TestScriptEndToEndManualTrigger(t *testing.T) {
 
 	// Shared factory: both the orchestrator and process.spawn return recording
 	// fakes so we can observe the scheduled node's process start.
-	factory := func(node domain.ProcessNode) orchestrator.ProcessRepository {
+	factory := func(node domain.ProcessNode) orchestrator.NodeProcess {
 		return &e2eFakeProc{name: node.Name, startC: startC, done: make(chan struct{})}
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
@@ -505,7 +505,7 @@ func TestScriptSchedulerEvery(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	factory := func(node domain.ProcessNode) orchestrator.ProcessRepository {
+	factory := func(node domain.ProcessNode) orchestrator.NodeProcess {
 		return &e2eFakeProc{name: node.Name, startC: startC, done: make(chan struct{})}
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
@@ -573,7 +573,7 @@ func TestScriptLifecycleCallbacks(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	factory := func(node domain.ProcessNode) orchestrator.ProcessRepository {
+	factory := func(node domain.ProcessNode) orchestrator.NodeProcess {
 		return &e2eFakeProc{name: node.Name, startC: make(chan string, 8), done: make(chan struct{})}
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
@@ -624,7 +624,7 @@ func TestScriptReadinessFunc(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	factory := func(node domain.ProcessNode) orchestrator.ProcessRepository {
+	factory := func(node domain.ProcessNode) orchestrator.NodeProcess {
 		return &e2eFakeProc{name: node.Name, startC: startC, done: make(chan struct{})}
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
@@ -706,7 +706,7 @@ func runChainBinding(t *testing.T, src string) (order []string, runErr error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	factory := func(node domain.ProcessNode) orchestrator.ProcessRepository {
+	factory := func(node domain.ProcessNode) orchestrator.NodeProcess {
 		return &e2eFakeProc{name: node.Name, startC: startC, done: make(chan struct{})}
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
@@ -1010,7 +1010,7 @@ func runRealChainBinding(t *testing.T, src string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	factory := func(node domain.ProcessNode) orchestrator.ProcessRepository {
+	factory := func(node domain.ProcessNode) orchestrator.NodeProcess {
 		return posix.NewProcessRepository(node, nil)
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
@@ -1100,7 +1100,7 @@ func TestChainBindingLogRotate(t *testing.T) {
 	defer cancel()
 
 	var captured domain.ProcessNode
-	factory := func(node domain.ProcessNode) orchestrator.ProcessRepository {
+	factory := func(node domain.ProcessNode) orchestrator.NodeProcess {
 		captured = node
 		return posix.NewProcessRepository(node, nil)
 	}
@@ -1165,7 +1165,7 @@ func TestChainBindingLogRotateInvalid(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	factory := func(node domain.ProcessNode) orchestrator.ProcessRepository {
+	factory := func(node domain.ProcessNode) orchestrator.NodeProcess {
 		return posix.NewProcessRepository(node, nil)
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
@@ -1323,7 +1323,7 @@ func TestParallelNodeCallbacksAreSerialized(t *testing.T) {
 	const nodes = 8
 
 	log := newTestLogger()
-	factory := func(node domain.ProcessNode) orchestrator.ProcessRepository {
+	factory := func(node domain.ProcessNode) orchestrator.NodeProcess {
 		return posix.NewProcessRepository(node, nil)
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())

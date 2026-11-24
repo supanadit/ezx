@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/supanadit/ezx/internal/repository/posix"
+	"github.com/supanadit/ezx/internal/testutil"
 )
 
 // TestEditorModuleOpenAndRead verifies the script-facing editor wrapper
@@ -17,7 +17,7 @@ func TestEditorModuleOpenAndRead(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m := NewEditorModule(posix.NewAdapter())
+	m := NewEditorModule(testutil.NewAdapter())
 	ed := m.Open(target)
 	if ed.Path() != target {
 		t.Fatalf("Path() = %q, want %q", ed.Path(), target)
@@ -38,7 +38,7 @@ func TestEditorModuleWriteAndMutate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ed := NewEditorModule(posix.NewAdapter()).Open(target)
+	ed := NewEditorModule(testutil.NewAdapter()).Open(target)
 
 	// WriteLines
 	if err := ed.WriteLines([]string{"x=1", "y=2"}); err != nil {
@@ -124,7 +124,7 @@ func TestEditorModuleWriteAndMutate(t *testing.T) {
 
 func TestEditorModuleReadMissingReturnsEmpty(t *testing.T) {
 	dir := t.TempDir()
-	ed := NewEditorModule(posix.NewAdapter()).Open(filepath.Join(dir, "missing"))
+	ed := NewEditorModule(testutil.NewAdapter()).Open(filepath.Join(dir, "missing"))
 	if got := ed.Read(); got != "" {
 		t.Fatalf("Read() = %q, want empty", got)
 	}
