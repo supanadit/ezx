@@ -72,7 +72,7 @@ func NewEzxModule(d Deps) *EzxModule {
 	return &EzxModule{
 		Env:       NewEnvModule(),
 		Editor:    NewEditorModule(d.Editors),
-		Process:   NewProcessModule(d.Ctx, d.Proc, d.Execer, d.Callbacks, d.Gate),
+		Process:   NewProcessModule(processModuleDeps{ctx: d.Ctx, factory: d.Proc, execer: d.Execer, inv: d.Callbacks, gate: d.Gate}),
 		Log:       NewLogModule(d.Log),
 		Chain:     NewChainModule(d.Ctx, d.Chain, d.Gate),
 		FS:        NewFSModule(),

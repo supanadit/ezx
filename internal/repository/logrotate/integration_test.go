@@ -58,13 +58,13 @@ func TestRunReopensRealProcess(t *testing.T) {
 	waitFor(t, 5*time.Second, func() bool {
 		_, err := os.Stat(archive)
 		return err == nil
-	}, "rotated archive %s never appeared", archive)
+	}, "rotated archive never appeared: "+archive)
 
 	// The app must have reopened: the active path exists again and is growing.
 	waitFor(t, 5*time.Second, func() bool {
 		st, err := os.Stat(logPath)
 		return err == nil && st.Size() > 0
-	}, "active log %s was not recreated by the app after the reopen signal", logPath)
+	}, "active log was not recreated after reopen: "+logPath)
 
 	// The archive holds the pre-rotation lines and the fresh active file holds
 	// lines written after the reopen (i.e. the app is no longer on the old
@@ -86,12 +86,12 @@ func TestRunReopensRealProcess(t *testing.T) {
 }
 
 // waitFor polls cond until it is true or the timeout elapses.
-func waitFor(t *testing.T, timeout time.Duration, cond func() bool, format string, args ...any) {
+func waitFor(t *testing.T, timeout time.Duration, cond func() bool, msg string) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for !cond() {
 		if time.Now().After(deadline) {
-			t.Fatalf(format, args...)
+			t.Fatal(msg)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

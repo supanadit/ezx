@@ -27,7 +27,17 @@ import (
 
 // registerTestHostModule wires the aggregate ezx host module into reg using
 // the new Deps API; b.Invoker() provides callback support to ezx.api.
-func registerTestHostModule(reg *runtime.Registry, ctx context.Context, log logger.Logger, factory script.ProcessFactory, orch *orchestrator.Service, router *echo.Echo) {
+type testHostDeps struct {
+	reg     *runtime.Registry
+	ctx     context.Context
+	log     logger.Logger
+	factory script.ProcessFactory
+	orch    *orchestrator.Service
+	router  *echo.Echo
+}
+
+func registerTestHostModule(d testHostDeps) {
+	reg, ctx, log, factory, orch, router := d.reg, d.ctx, d.log, d.factory, d.orch, d.router
 	adapter := system.NewAdapter()
 	reg.Register("ezx", func(b runtime.Binder) any {
 		return script.NewEzxModule(script.Deps{
@@ -54,9 +64,9 @@ func buildTestEngine(t *testing.T) (*Engine, *bytes.Buffer) {
 	var buf bytes.Buffer
 	log := system.NewLogger()
 	log.SetOutput(&buf)
-	registerTestHostModule(reg, context.Background(), log, func(node domain.ProcessNode) process.ProcessRepository {
+	registerTestHostModule(testHostDeps{reg: reg, ctx: context.Background(), log: log, factory: func(node domain.ProcessNode) process.ProcessRepository {
 		return system.NewProcessRepository(node, nil)
-	}, nil, nil)
+	}, orch: nil, router: nil})
 	return NewEngine(reg), &buf
 }
 
@@ -151,9 +161,9 @@ func buildTestEngineWithRouterCtx(t *testing.T, ctx context.Context, router *ech
 	var buf bytes.Buffer
 	log := system.NewLogger()
 	log.SetOutput(&buf)
-	registerTestHostModule(reg, ctx, log, func(node domain.ProcessNode) process.ProcessRepository {
+	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: func(node domain.ProcessNode) process.ProcessRepository {
 		return system.NewProcessRepository(node, nil)
-	}, nil, router)
+	}, orch: nil, router: router})
 	return NewEngine(reg), &buf
 }
 
@@ -317,7 +327,7 @@ func TestScriptEndToEndManualTrigger(t *testing.T) {
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
 
 	reg := runtime.NewRegistry()
-	registerTestHostModule(reg, ctx, log, factory, orch, router)
+	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
 	engine := NewEngine(reg)
 
 	src := `
@@ -488,7 +498,7 @@ func TestScriptSchedulerEvery(t *testing.T) {
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
 
 	reg := runtime.NewRegistry()
-	registerTestHostModule(reg, ctx, log, factory, orch, router)
+	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
 	engine := NewEngine(reg)
 
 	// every() returns a config with a JS callback tick; the callback sets a
@@ -556,7 +566,7 @@ func TestScriptLifecycleCallbacks(t *testing.T) {
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
 
 	reg := runtime.NewRegistry()
-	registerTestHostModule(reg, ctx, log, factory, orch, router)
+	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
 	engine := NewEngine(reg)
 
 	// The fake proc exits immediately, so onStart fires after start and onExit
@@ -607,7 +617,7 @@ func TestScriptReadinessFunc(t *testing.T) {
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
 
 	reg := runtime.NewRegistry()
-	registerTestHostModule(reg, ctx, log, factory, orch, router)
+	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
 	engine := NewEngine(reg)
 
 	// readiness returns false once, then true. The needParentReady child must

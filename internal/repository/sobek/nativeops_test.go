@@ -90,9 +90,9 @@ func TestScriptNativeOpModules(t *testing.T) {
 		if (!threw) throw new Error("timeout must throw");
 		process.sleep(10e6);
 	`,
-		dir, dir, dir, dir,           // fs.copy section
-		dir, dir,                    // archive section
-		srv.URL, srv.URL,            // net.http
+		dir, dir, dir, dir, // fs.copy section
+		dir, dir, // archive section
+		srv.URL, srv.URL, // net.http
 		dir, srv.URL, srv.URL, dir, dir, // net.download
 	)
 

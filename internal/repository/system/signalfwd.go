@@ -6,9 +6,13 @@ import (
 	"os/signal"
 	"sync"
 
-	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/internal/repository"
 )
+
+// signalForwardError reports an unrecognized signal name.
+type signalForwardError struct{ Name string }
+
+func (e signalForwardError) Error() string { return "unknown signal name: " + e.Name }
 
 // ResolveForwardSignals converts node signal names into a deduplicated set.
 // An empty input returns the default set.
@@ -21,7 +25,7 @@ func ResolveForwardSignals(names []string) ([]os.Signal, error) {
 	for _, n := range names {
 		sig, ok := repository.SignalName(n)
 		if !ok {
-			return nil, domain.SignalForwardError{Name: n}
+			return nil, signalForwardError{Name: n}
 		}
 		if !seen[sig] {
 			seen[sig] = true

@@ -16,14 +16,15 @@ import (
 
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/health"
-	jsengine "github.com/supanadit/ezx/internal/repository/sobek"
 	"github.com/supanadit/ezx/internal/repository/logrotate"
+	jsengine "github.com/supanadit/ezx/internal/repository/sobek"
 	"github.com/supanadit/ezx/internal/repository/system"
 	"github.com/supanadit/ezx/internal/rest"
 	"github.com/supanadit/ezx/internal/script"
 	"github.com/supanadit/ezx/internal/terminal"
 	"github.com/supanadit/ezx/logger"
 	"github.com/supanadit/ezx/orchestrator"
+	"github.com/supanadit/ezx/pkg/exit"
 	"github.com/supanadit/ezx/process"
 	"github.com/supanadit/ezx/rotator"
 	"github.com/supanadit/ezx/runtime"
@@ -62,7 +63,7 @@ func main() {
 			system.NewAdapter,
 			func() *system.Reaper { return reaper },
 			func() *echo.Echo { return echo.New() },
-			fx.Annotate(health.NewService, fx.As(new(domain.HealthService)), fx.As(new(rest.HealthService))),
+			fx.Annotate(health.NewService, fx.As(new(orchestrator.HealthService)), fx.As(new(rest.HealthService))),
 			provideProcessFactory,
 			provideScriptFactory,
 			provideRotatorFactory,
@@ -89,7 +90,7 @@ func main() {
 	)
 
 	if err := app.Start(startCtx(ctx)); err != nil {
-		var ee *domain.ExitError
+		var ee *exit.Error
 		if errors.As(err, &ee) {
 			os.Exit(ee.Code)
 		}
@@ -225,7 +226,7 @@ func registerHostModules(
 	log logger.Logger,
 	factory script.ProcessFactory,
 	orch *orchestrator.Service,
-	ready domain.HealthService,
+	ready orchestrator.HealthService,
 	adapter *system.Adapter,
 	e *echo.Echo,
 	reg *runtime.Registry,

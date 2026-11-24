@@ -212,7 +212,16 @@ func TestStartReaperExitCodeNonZero(t *testing.T) {
 
 // startFileProc spawns /bin/sh -c "$cmd" with both streams routed to a rotating
 // file at path (maxBytes/maxBackups configurable) and returns the repository.
-func startFileProc(t *testing.T, path string, maxBytes int64, maxBackups int, cmd string) *ProcessRepository {
+type startFileProcDeps struct {
+	t          *testing.T
+	path       string
+	maxBytes   int64
+	maxBackups int
+	cmd        string
+}
+
+func startFileProc(d startFileProcDeps) *ProcessRepository {
+	t, path, maxBytes, maxBackups, cmd := d.t, d.path, d.maxBytes, d.maxBackups, d.cmd
 	t.Helper()
 	repo := NewProcessRepository(domain.ProcessNode{
 		Name: "sh",
@@ -237,7 +246,7 @@ func startFileProc(t *testing.T, path string, maxBytes int64, maxBackups int, cm
 // file.
 func TestStartFileLogStdout(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "out.log")
-	repo := startFileProc(t, path, 1<<20, 3, `echo "hello stdout"`)
+	repo := startFileProc(startFileProcDeps{t: t, path: path, maxBytes: 1 << 20, maxBackups: 3, cmd: `echo "hello stdout"`})
 	if _, err := repo.Wait(); err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
@@ -254,7 +263,7 @@ func TestStartFileLogStdout(t *testing.T) {
 // file.
 func TestStartFileLogStderr(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "err.log")
-	repo := startFileProc(t, path, 1<<20, 3, `echo "hello stderr" >&2`)
+	repo := startFileProc(startFileProcDeps{t: t, path: path, maxBytes: 1 << 20, maxBackups: 3, cmd: `echo "hello stderr" >&2`})
 	if _, err := repo.Wait(); err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
@@ -271,7 +280,7 @@ func TestStartFileLogStderr(t *testing.T) {
 // same path share one writer and produce one interleaved file.
 func TestStartFileLogBothStreamsSharedPath(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "both.log")
-	repo := startFileProc(t, path, 1<<20, 3, `echo "to-out"; echo "to-err" >&2`)
+	repo := startFileProc(startFileProcDeps{t: t, path: path, maxBytes: 1 << 20, maxBackups: 3, cmd: `echo "to-out"; echo "to-err" >&2`})
 	if _, err := repo.Wait(); err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
@@ -290,7 +299,7 @@ func TestStartFileLogRotates(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "rot.log")
 	// Emit 5 lines of 20 bytes each = 100 bytes; maxBytes=50 forces rotation.
-	repo := startFileProc(t, path, 50, 3, `for i in 1 2 3 4 5; do echo "01234567890123456789"; done`)
+	repo := startFileProc(startFileProcDeps{t: t, path: path, maxBytes: 50, maxBackups: 3, cmd: `for i in 1 2 3 4 5; do echo "01234567890123456789"; done`})
 	if _, err := repo.Wait(); err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
@@ -304,7 +313,7 @@ func TestStartFileLogRotates(t *testing.T) {
 // process exits (no fd leak): the repository's writer table is drained.
 func TestStartFileLogWritersClosedOnExit(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "closed.log")
-	repo := startFileProc(t, path, 1<<20, 3, `echo "hi"`)
+	repo := startFileProc(startFileProcDeps{t: t, path: path, maxBytes: 1 << 20, maxBackups: 3, cmd: `echo "hi"`})
 	if _, err := repo.Wait(); err != nil {
 		t.Fatalf("Wait: %v", err)
 	}

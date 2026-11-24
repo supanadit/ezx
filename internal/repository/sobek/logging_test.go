@@ -33,7 +33,7 @@ func runRealChainBinding(t *testing.T, src string) error {
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
 
 	reg := runtime.NewRegistry()
-	registerTestHostModule(reg, ctx, log, factory, orch, router)
+	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
 	engine := NewEngine(reg)
 	return engine.RunString(ctx, src)
 }

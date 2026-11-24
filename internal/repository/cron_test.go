@@ -18,34 +18,34 @@ func TestCronMatch(t *testing.T) {
 		want bool
 	}{
 		// Exact values.
-		{"exact minute", "0 * * * *", mustTime(2024, 1, 1, 2, 0), true},
-		{"exact minute no match", "0 * * * *", mustTime(2024, 1, 1, 2, 1), false},
-		{"exact hour/day", "0 2 * * *", mustTime(2024, 1, 1, 2, 0), true},
-		{"exact hour no match", "0 2 * * *", mustTime(2024, 1, 1, 3, 0), false},
+		{"exact minute", "0 * * * *", time.Date(2024, 1, 1, 2, 0, 0, 0, time.UTC), true},
+		{"exact minute no match", "0 * * * *", time.Date(2024, 1, 1, 2, 1, 0, 0, time.UTC), false},
+		{"exact hour/day", "0 2 * * *", time.Date(2024, 1, 1, 2, 0, 0, 0, time.UTC), true},
+		{"exact hour no match", "0 2 * * *", time.Date(2024, 1, 1, 3, 0, 0, 0, time.UTC), false},
 		// Asterisk.
-		{"all minutes", "* * * * *", mustTime(2024, 1, 1, 2, 37), true},
-		{"all hours", "0 * * * *", mustTime(2024, 1, 1, 13, 0), true},
+		{"all minutes", "* * * * *", time.Date(2024, 1, 1, 2, 37, 0, 0, time.UTC), true},
+		{"all hours", "0 * * * *", time.Date(2024, 1, 1, 13, 0, 0, 0, time.UTC), true},
 		// Step values (*/N).
-		{"step minutes", "*/15 * * * *", mustTime(2024, 1, 1, 2, 0), true},
-		{"step minutes on boundary", "*/15 * * * *", mustTime(2024, 1, 1, 2, 15), true},
-		{"step minutes off boundary", "*/15 * * * *", mustTime(2024, 1, 1, 2, 7), false},
+		{"step minutes", "*/15 * * * *", time.Date(2024, 1, 1, 2, 0, 0, 0, time.UTC), true},
+		{"step minutes on boundary", "*/15 * * * *", time.Date(2024, 1, 1, 2, 15, 0, 0, time.UTC), true},
+		{"step minutes off boundary", "*/15 * * * *", time.Date(2024, 1, 1, 2, 7, 0, 0, time.UTC), false},
 		// Comma lists (e.g. DIFF_CRON default "20 2,8,14,20 * * *").
-		{"comma hours match", "20 2,8,14,20 * * *", mustTime(2024, 1, 1, 8, 20), true},
-		{"comma hours other", "20 2,8,14,20 * * *", mustTime(2024, 1, 1, 8, 21), false},
-		{"comma hours no match", "20 2,8,14,20 * * *", mustTime(2024, 1, 1, 5, 20), false},
+		{"comma hours match", "20 2,8,14,20 * * *", time.Date(2024, 1, 1, 8, 20, 0, 0, time.UTC), true},
+		{"comma hours other", "20 2,8,14,20 * * *", time.Date(2024, 1, 1, 8, 21, 0, 0, time.UTC), false},
+		{"comma hours no match", "20 2,8,14,20 * * *", time.Date(2024, 1, 1, 5, 20, 0, 0, time.UTC), false},
 		// Ranges (N-M).
-		{"range minutes", "0-5 * * * *", mustTime(2024, 1, 1, 2, 3), true},
-		{"range minutes off", "0-5 * * * *", mustTime(2024, 1, 1, 2, 6), false},
+		{"range minutes", "0-5 * * * *", time.Date(2024, 1, 1, 2, 3, 0, 0, time.UTC), true},
+		{"range minutes off", "0-5 * * * *", time.Date(2024, 1, 1, 2, 6, 0, 0, time.UTC), false},
 		// Step within range (N-M/S).
-		{"range step minutes", "1-10/2 * * * *", mustTime(2024, 1, 1, 2, 1), true},
-		{"range step minutes mid", "1-10/2 * * * *", mustTime(2024, 1, 1, 2, 5), true},
-		{"range step minutes off", "1-10/2 * * * *", mustTime(2024, 1, 1, 2, 6), false},
-		{"range step minutes below", "1-10/2 * * * *", mustTime(2024, 1, 1, 2, 0), false},
+		{"range step minutes", "1-10/2 * * * *", time.Date(2024, 1, 1, 2, 1, 0, 0, time.UTC), true},
+		{"range step minutes mid", "1-10/2 * * * *", time.Date(2024, 1, 1, 2, 5, 0, 0, time.UTC), true},
+		{"range step minutes off", "1-10/2 * * * *", time.Date(2024, 1, 1, 2, 6, 0, 0, time.UTC), false},
+		{"range step minutes below", "1-10/2 * * * *", time.Date(2024, 1, 1, 2, 0, 0, 0, time.UTC), false},
 		// Month and weekday.
-		{"month match", "0 0 1 6 *", mustTime(2024, 6, 1, 0, 0), true},
-		{"month no match", "0 0 1 6 *", mustTime(2024, 1, 1, 0, 0), false},
-		{"weekday match", "0 0 * * 1", mustTime(2024, 1, 1, 0, 0), true}, // 2024-01-01 is a Monday
-		{"weekday no match", "0 0 * * 1", mustTime(2024, 1, 2, 0, 0), false},
+		{"month match", "0 0 1 6 *", time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC), true},
+		{"month no match", "0 0 1 6 *", time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), false},
+		{"weekday match", "0 0 * * 1", time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), true}, // 2024-01-01 is a Monday
+		{"weekday no match", "0 0 * * 1", time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC), false},
 	}
 
 	for _, tt := range tests {
@@ -64,19 +64,19 @@ func TestCronMatch(t *testing.T) {
 func TestCronParseErrors(t *testing.T) {
 	tests := []string{
 		"",
-		"0 2 * *",              // 4 fields
-		"0 2 * * * *",          // 6 fields
-		"* * * *",              // 4 fields
-		"60 * * * *",           // minute out of range
-		"* 24 * * *",           // hour out of range
-		"* * 32 * *",           // day out of range
-		"* * * 13 *",           // month out of range
-		"* * * * 7",            // weekday out of range
-		"*/0 * * * *",          // zero step
-		"a * * * *",            // non-numeric
-		"1-2-3 * * * *",        // malformed range
-		"*/x * * * *",          // non-numeric step
-		"1, * * * *",           // empty list element
+		"0 2 * *",       // 4 fields
+		"0 2 * * * *",   // 6 fields
+		"* * * *",       // 4 fields
+		"60 * * * *",    // minute out of range
+		"* 24 * * *",    // hour out of range
+		"* * 32 * *",    // day out of range
+		"* * * 13 *",    // month out of range
+		"* * * * 7",     // weekday out of range
+		"*/0 * * * *",   // zero step
+		"a * * * *",     // non-numeric
+		"1-2-3 * * * *", // malformed range
+		"*/x * * * *",   // non-numeric step
+		"1, * * * *",    // empty list element
 	}
 	for _, expr := range tests {
 		t.Run(expr, func(t *testing.T) {
@@ -93,8 +93,8 @@ func TestCronNext(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 2024-01-01 00:00 should yield 2024-01-01 02:00.
-	next := c.Next(mustTime(2024, 1, 1, 0, 0))
-	want := mustTime(2024, 1, 1, 2, 0)
+	next := c.Next(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC))
+	want := time.Date(2024, 1, 1, 2, 0, 0, 0, time.UTC)
 	if !next.Equal(want) {
 		t.Errorf("Next = %v, want %v", next, want)
 	}

@@ -4,11 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/internal/repository/system"
-	"github.com/supanadit/ezx/logger"
-	"github.com/supanadit/ezx/process"
-	"github.com/supanadit/ezx/rotator"
 	"net"
 	"os"
 	"reflect"
@@ -17,6 +12,13 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/supanadit/ezx/domain"
+	"github.com/supanadit/ezx/internal/repository/system"
+	"github.com/supanadit/ezx/logger"
+	"github.com/supanadit/ezx/pkg/exit"
+	"github.com/supanadit/ezx/process"
+	"github.com/supanadit/ezx/rotator"
 )
 
 // fakeProc implements process.ProcessRepository for testing. It records start
@@ -236,7 +238,7 @@ func TestRunNonOptionalChildFatal(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := svc.Run(ctx, chain); err == nil {
-		t.Fatal("Run returned nil, want *domain.ExitError from non-optional child")
+		t.Fatal("Run returned nil, want *exit.Error from non-optional child")
 	}
 }
 
@@ -305,9 +307,9 @@ func TestLifecycleCallbacks(t *testing.T) {
 	err := svc.Run(ctx, chain)
 	// The supervised process exits non-zero (3) with RestartNever, so Run must
 	// propagate it as an ExitError (the container should exit with that code).
-	var ee *domain.ExitError
+	var ee *exit.Error
 	if !errors.As(err, &ee) {
-		t.Fatalf("Run: %v, want *domain.ExitError", err)
+		t.Fatalf("Run: %v, want *exit.Error", err)
 	}
 	if ee.Code != 3 {
 		t.Fatalf("ExitError.Code = %d, want 3", ee.Code)
@@ -882,7 +884,7 @@ func TestScheduledNodeUnknownTriggerAndGateSkip(t *testing.T) {
 
 // TestRunNonZeroExitPropagates verifies that a node with no restart policy
 // whose process exits non-zero makes chain.Run return an error that
-// errors.As-matches *domain.ExitError with the right code.
+// errors.As-matches *exit.Error with the right code.
 func TestRunNonZeroExitPropagates(t *testing.T) {
 	procs := map[string]*fakeProc{"svc": newFakeProc("svc", 7, nil)}
 	svc := newTestService(procs)
@@ -900,11 +902,11 @@ func TestRunNonZeroExitPropagates(t *testing.T) {
 	defer cancel()
 	err := svc.Run(ctx, chain)
 	if err == nil {
-		t.Fatal("Run returned nil, want *domain.ExitError")
+		t.Fatal("Run returned nil, want *exit.Error")
 	}
-	var ee *domain.ExitError
+	var ee *exit.Error
 	if !errors.As(err, &ee) {
-		t.Fatalf("Run error %v does not match *domain.ExitError", err)
+		t.Fatalf("Run error %v does not match *exit.Error", err)
 	}
 	if ee.Code != 7 {
 		t.Fatalf("ExitError.Code = %d, want 7", ee.Code)
@@ -1216,9 +1218,9 @@ func TestOneshotNonZeroFailsChain(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	err := svc.Run(ctx, chain)
-	var ee *domain.ExitError
+	var ee *exit.Error
 	if !errors.As(err, &ee) {
-		t.Fatalf("Run error = %v, want *domain.ExitError", err)
+		t.Fatalf("Run error = %v, want *exit.Error", err)
 	}
 	if ee.Code != 3 {
 		t.Fatalf("ExitError.Code = %d, want 3", ee.Code)
@@ -1688,9 +1690,9 @@ func TestDAGFatalFailureFailFast(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	err := svc.Run(ctx, chain)
-	var ee *domain.ExitError
+	var ee *exit.Error
 	if !errors.As(err, &ee) {
-		t.Fatalf("Run error = %v, want *domain.ExitError", err)
+		t.Fatalf("Run error = %v, want *exit.Error", err)
 	}
 	if ee.Code != 5 {
 		t.Fatalf("ExitError.Code = %d, want 5", ee.Code)

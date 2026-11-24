@@ -15,9 +15,17 @@ import (
 
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/logger"
+	"github.com/supanadit/ezx/pkg/exit"
 	"github.com/supanadit/ezx/process"
 	"github.com/supanadit/ezx/rotator"
 )
+
+// HealthService is the readiness port the supervisor drives (consumer-owned).
+type HealthService interface {
+	Live() bool
+	Ready() bool
+	SetReady(ready bool)
+}
 
 // ProcessFactory constructs a ProcessRepository handle for a ProcessNode. It is
 // injected so the orchestrator never imports a concrete driver.
@@ -27,7 +35,7 @@ type ProcessFactory func(node domain.ProcessNode) process.ProcessRepository
 type Service struct {
 	proc   ProcessFactory
 	log    logger.Logger
-	health domain.HealthService
+	health HealthService
 
 	// deps holds the driven-side ports the supervisor consumes (file
 	// provisioning, argument building, exec, probes, signal forwarding, cron).
@@ -58,7 +66,7 @@ type Service struct {
 func NewService(
 	proc ProcessFactory,
 	log logger.Logger,
-	health domain.HealthService,
+	health HealthService,
 	deps Deps,
 ) *Service {
 	return &Service{
@@ -749,7 +757,7 @@ func (s *Service) runSingleNode(ctx context.Context, e *nodeEntry, co *coordinat
 
 	// Supervise the process until it exits or the node context is cancelled
 	// (chain shutdown, a dependency permanently exited, or a fatal sibling).
-	return s.supervise(ctx, node, proc, co, rotate)
+	return s.supervise(superviseDeps{ctx: ctx, node: node, proc: proc, co: co, rotate: rotate})
 }
 
 // runOneshot drives a oneshot node: it provisions files, builds args, starts
@@ -973,7 +981,16 @@ func (s *Service) pollReadiness(ctx context.Context, probe *domain.Probe) {
 // graceful drain on context cancellation. rotate, when non-nil, is the live
 // target of the node's log-rotation session; it is updated to each restarted
 // handle so rotation keeps signalling the current process.
-func (s *Service) supervise(ctx context.Context, node domain.ProcessNode, proc process.ProcessRepository, co *coordinator, rotate *liveTarget) error {
+type superviseDeps struct {
+	ctx    context.Context
+	node   domain.ProcessNode
+	proc   process.ProcessRepository
+	co     *coordinator
+	rotate *liveTarget
+}
+
+func (s *Service) supervise(d superviseDeps) error {
+	ctx, node, proc, co, rotate := d.ctx, d.node, d.proc, d.co, d.rotate
 
 	shutdown := node.Shutdown
 	if shutdown == nil {
@@ -1038,7 +1055,7 @@ func (s *Service) supervise(ctx context.Context, node domain.ProcessNode, proc p
 // exit the container with the supervised main process's code.
 func (s *Service) exitCodeErr(code int, err error) error {
 	if code != 0 {
-		return &domain.ExitError{Code: code}
+		return &exit.Error{Code: code}
 	}
 	return err
 }
@@ -1167,7 +1184,7 @@ func (s *Service) runScheduled(ctx context.Context, node domain.ProcessNode) err
 		return nil
 	case <-time.After(cfg.InitialDelay):
 	case <-trigger.C(): // a manual trigger during the initial delay fires early
-		return s.runTick(ctx, node, shutdown, env, lc)
+		return s.runTick(tickDeps{ctx: ctx, node: node, shutdown: shutdown, env: env, lc: lc})
 	}
 
 	var lastRun time.Time
@@ -1193,7 +1210,7 @@ func (s *Service) runScheduled(ctx context.Context, node domain.ProcessNode) err
 			if time.Since(lastRun) < minInterval {
 				continue
 			}
-			if err := s.runTick(ctx, node, shutdown, env, lc); err != nil {
+			if err := s.runTick(tickDeps{ctx: ctx, node: node, shutdown: shutdown, env: env, lc: lc}); err != nil {
 				return err
 			}
 			lastRun = s.now()
@@ -1201,7 +1218,7 @@ func (s *Service) runScheduled(ctx context.Context, node domain.ProcessNode) err
 			if time.Since(lastRun) < minInterval {
 				continue
 			}
-			if err := s.runTick(ctx, node, shutdown, env, lc); err != nil {
+			if err := s.runTick(tickDeps{ctx: ctx, node: node, shutdown: shutdown, env: env, lc: lc}); err != nil {
 				return err
 			}
 			lastRun = s.now()
@@ -1229,7 +1246,16 @@ func (s *Service) resolveShutdown(node domain.ProcessNode) domain.ShutdownConfig
 // runTick spawns the scheduled node's Process once, runs it to completion
 // (with per-tick restart), and drains it on ctx cancellation. It is serialized
 // via the trigger's in-flight slot so only one tick runs at a time.
-func (s *Service) runTick(ctx context.Context, node domain.ProcessNode, shutdown domain.ShutdownConfig, env []string, lc domain.LogConfig) error {
+type tickDeps struct {
+	ctx      context.Context
+	node     domain.ProcessNode
+	shutdown domain.ShutdownConfig
+	env      []string
+	lc       domain.LogConfig
+}
+
+func (s *Service) runTick(d tickDeps) error {
+	ctx, node, shutdown, env, lc := d.ctx, d.node, d.shutdown, d.env, d.lc
 	// Gate: skip the tick while the probe fails (e.g. not-primary during a
 	// backup). The loop continues, so the next schedule/trigger re-checks.
 	if node.Scheduler.Gate != nil {

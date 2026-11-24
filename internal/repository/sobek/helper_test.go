@@ -11,7 +11,7 @@ func TestLowerName(t *testing.T) {
 		{"Exec", "exec"},
 		{"Process", "process"},
 		{"BinaryPath", "binaryPath"},
-		{"TCPHost", "tCPHost"},       // acronym-boundary behavior preserved
+		{"TCPHost", "tCPHost"},           // acronym-boundary behavior preserved
 		{"HTTPResponse", "hTTPResponse"}, // acronym-boundary behavior preserved
 	}
 	for _, c := range cases {

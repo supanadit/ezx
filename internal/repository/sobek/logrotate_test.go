@@ -30,7 +30,7 @@ func TestChainBindingLogRotate(t *testing.T) {
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
 	reg := runtime.NewRegistry()
-	registerTestHostModule(reg, ctx, log, factory, orch, router)
+	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
 
 	src := `
 		const { chain } = require("ezx");
@@ -94,7 +94,7 @@ func TestChainBindingLogRotateInvalid(t *testing.T) {
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
 	reg := runtime.NewRegistry()
-	registerTestHostModule(reg, ctx, log, factory, orch, router)
+	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
 
 	src := `
 		const { chain } = require("ezx");

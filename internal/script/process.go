@@ -45,8 +45,16 @@ type ProcessModule struct {
 // gate is the scripting engine's entry gate: run/capture/shell park it while
 // blocked on the child process so its onStdout/onStderr callbacks are admitted
 // safely.
-func NewProcessModule(ctx context.Context, factory ProcessFactory, execer ProcessExecer, inv runtime.Invoker, gate runtime.Gate) *ProcessModule {
-	return &ProcessModule{ctx: ctx, factory: factory, execer: execer, inv: inv, gate: gate}
+type processModuleDeps struct {
+	ctx     context.Context
+	factory ProcessFactory
+	execer  ProcessExecer
+	inv     runtime.Invoker
+	gate    runtime.Gate
+}
+
+func NewProcessModule(d processModuleDeps) *ProcessModule {
+	return &ProcessModule{ctx: d.ctx, factory: d.factory, execer: d.execer, inv: d.inv, gate: d.gate}
 }
 
 // Spawn launches a process from a JS options object (binary, args, env,
