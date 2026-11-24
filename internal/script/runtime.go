@@ -3,9 +3,7 @@ package script
 import (
 	"context"
 
-	"github.com/labstack/echo/v4"
-
-	"github.com/supanadit/ezx/logger"
+	"github.com/supanadit/ezx/pkg/logging"
 	"github.com/supanadit/ezx/pkg/scriptengine"
 )
 
@@ -19,8 +17,12 @@ type Deps struct {
 	Ctx context.Context
 	// Env is the environment-variable service exposed as ezx.env.
 	Env EnvService
+	// Crypto hashes/encodes for ezx.crypto.
+	Crypto CryptoService
+	// Route registers user-defined HTTP routes for ezx.api.
+	Route RouteService
 	// Log is the structured logger exposed as ezx.log.
-	Log logger.Logger
+	Log logging.Logger
 	// Proc spawns per-node process handles for ezx.process.
 	Proc ProcessFactory
 	// Execer replaces the process image for ezx.process.exec.
@@ -37,8 +39,6 @@ type Deps struct {
 	Ready Readiness
 	// Sched triggers and observes scheduled nodes (may be nil).
 	Sched SchedulerControl
-	// Routes is the shared HTTP router for ezx.api (nil = no server).
-	Routes *echo.Echo
 	// Callbacks invokes script-provided functions for ezx.api handlers
 	// (nil = engine without callback support).
 	Callbacks scriptengine.Invoker
@@ -65,7 +65,7 @@ type EzxModule struct {
 	Health    *HealthModule    `goja:"health"`
 	Probe     *ProbeModule     `goja:"probe"`
 	Scheduler *SchedulerModule `goja:"scheduler"`
-	API       *ApiModule       `goja:"api"`
+	Route     *RouteModule     `goja:"api"`
 	YAML      *YamlModule      `goja:"yaml"`
 	Config    *ConfigModule    `goja:"config"`
 	Shell     *ShellModule     `goja:"shell"`
@@ -75,20 +75,21 @@ type EzxModule struct {
 func NewEzxModule(d Deps) *EzxModule {
 	return &EzxModule{
 		Env:       NewEnvModule(d.Env),
+		Crypto:    NewCryptoModule(d.Crypto),
+		Route:     NewRouteModule(d.Route),
 		Editor:    NewEditorModule(d.Editors),
 		Process:   NewProcessModule(processModuleDeps{ctx: d.Ctx, factory: d.Proc, execer: d.Execer, inv: d.Callbacks, gate: d.Gate}),
 		Log:       NewLogModule(d.Log),
 		Chain:     NewChainModule(d.Ctx, d.Chain, d.Gate, d.ChainService),
 		FS:        NewFSModule(),
 		Net:       NewNetModule(d.Ctx),
-		Crypto:    NewCryptoModule(),
 		Archive:   NewArchiveModule(),
 		Health:    NewHealthModule(d.Ready),
 		Probe:     NewProbeModule(d.Ctx, d.Probes),
 		Scheduler: NewSchedulerModule(d.Sched, d.Callbacks),
-		API:       NewApiModule(d.Routes, d.Callbacks),
-		YAML:      NewYamlModule(),
-		Config:    NewConfigModule(),
-		Shell:     NewShellModule(),
+
+		YAML:   NewYamlModule(),
+		Config: NewConfigModule(),
+		Shell:  NewShellModule(),
 	}
 }

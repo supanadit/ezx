@@ -18,7 +18,7 @@ import (
 
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/internal/repository"
-	"github.com/supanadit/ezx/logger"
+	"github.com/supanadit/ezx/pkg/logging"
 	"github.com/supanadit/ezx/rotator"
 )
 
@@ -30,11 +30,11 @@ var rotateThrottle = time.Second
 
 // Rotator watches one node's app-owned log files and rotates them on size.
 type Rotator struct {
-	log logger.Logger
+	log logging.Logger
 }
 
 // New returns a Rotator that logs through log.
-func NewRotator(log logger.Logger) *Rotator {
+func NewRotator(log logging.Logger) *Rotator {
 	return &Rotator{log: log}
 }
 

@@ -16,8 +16,8 @@ import (
 	"github.com/supanadit/ezx/chain"
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/internal/repository/posix"
-	"github.com/supanadit/ezx/logger"
 	"github.com/supanadit/ezx/pkg/exit"
+	"github.com/supanadit/ezx/pkg/logging"
 	"github.com/supanadit/ezx/rotator"
 	"github.com/supanadit/ezx/spawn"
 )
@@ -77,14 +77,14 @@ func (f *fakeProc) Output() (string, string) {
 	return "", ""
 }
 
-// fakeLogger implements logger.Logger.
+// fakeLogger implements logging.Logger.
 type fakeLogger struct{}
 
-func (f *fakeLogger) Debug(string, ...any)      {}
-func (f *fakeLogger) Info(string, ...any)       {}
-func (f *fakeLogger) Warn(string, ...any)       {}
-func (f *fakeLogger) Error(string, ...any)      {}
-func (f *fakeLogger) Enabled(logger.Level) bool { return false }
+func (f *fakeLogger) Debug(string, ...any)       {}
+func (f *fakeLogger) Info(string, ...any)        {}
+func (f *fakeLogger) Warn(string, ...any)        {}
+func (f *fakeLogger) Error(string, ...any)       {}
+func (f *fakeLogger) Enabled(logging.Level) bool { return false }
 
 // recordingLogger captures formatted log lines so tests can assert on them.
 type recordingLogger struct {
@@ -98,11 +98,11 @@ func (r *recordingLogger) log(level, msg string, args ...any) {
 	r.lines = append(r.lines, level+":"+fmt.Sprintf(msg, args...))
 }
 
-func (r *recordingLogger) Debug(m string, a ...any)  { r.log("DEBUG", m, a...) }
-func (r *recordingLogger) Info(m string, a ...any)   { r.log("INFO", m, a...) }
-func (r *recordingLogger) Warn(m string, a ...any)   { r.log("WARN", m, a...) }
-func (r *recordingLogger) Error(m string, a ...any)  { r.log("ERROR", m, a...) }
-func (r *recordingLogger) Enabled(logger.Level) bool { return true }
+func (r *recordingLogger) Debug(m string, a ...any)   { r.log("DEBUG", m, a...) }
+func (r *recordingLogger) Info(m string, a ...any)    { r.log("INFO", m, a...) }
+func (r *recordingLogger) Warn(m string, a ...any)    { r.log("WARN", m, a...) }
+func (r *recordingLogger) Error(m string, a ...any)   { r.log("ERROR", m, a...) }
+func (r *recordingLogger) Enabled(logging.Level) bool { return true }
 
 // contains reports whether any recorded line contains substr.
 func (r *recordingLogger) contains(substr string) bool {
@@ -177,8 +177,8 @@ func testDeps() Deps {
 	return Deps{Files: a, Args: a, Exec: a, Probes: a, Signals: a, Cron: a, Chain: chain.NewService()}
 }
 
-var _ logger.Logger = (*fakeLogger)(nil)
-var _ logger.Logger = (*recordingLogger)(nil)
+var _ logging.Logger = (*fakeLogger)(nil)
+var _ logging.Logger = (*recordingLogger)(nil)
 var _ spawn.ProcessRepository = (*fakeProc)(nil)
 
 // TestRunOptionalChildNonFatal verifies that an Optional child that exits

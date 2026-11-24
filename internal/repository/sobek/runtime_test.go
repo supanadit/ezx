@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,12 +17,15 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/supanadit/ezx/chain"
+	"github.com/supanadit/ezx/crypto"
 	"github.com/supanadit/ezx/domain"
+	"github.com/supanadit/ezx/env"
 	"github.com/supanadit/ezx/internal/repository/posix"
 	"github.com/supanadit/ezx/internal/script"
-	"github.com/supanadit/ezx/logger"
 	"github.com/supanadit/ezx/orchestrator"
+	"github.com/supanadit/ezx/pkg/logging"
 	"github.com/supanadit/ezx/pkg/scriptengine"
+	"github.com/supanadit/ezx/route"
 	"github.com/supanadit/ezx/spawn"
 )
 
@@ -30,7 +34,7 @@ import (
 type testHostDeps struct {
 	reg     *scriptengine.Registry
 	ctx     context.Context
-	log     logger.Logger
+	log     logging.Logger
 	factory script.ProcessFactory
 	orch    *orchestrator.Service
 	router  *echo.Echo
@@ -38,10 +42,14 @@ type testHostDeps struct {
 
 func registerTestHostModule(d testHostDeps) {
 	reg, ctx, log, factory, orch, router := d.reg, d.ctx, d.log, d.factory, d.orch, d.router
+	_ = router
 	adapter := posix.NewAdapter()
 	reg.Register("ezx", func(b scriptengine.Binder) any {
 		return script.NewEzxModule(script.Deps{
 			Ctx:          ctx,
+			Env:          env.NewService(),
+			Crypto:       crypto.NewService(),
+			Route:        route.NewService(router, b.Invoker()),
 			Log:          log,
 			Proc:         factory,
 			Execer:       adapter,
@@ -50,7 +58,6 @@ func registerTestHostModule(d testHostDeps) {
 			Chain:        orch,
 			ChainService: chain.NewService(),
 			Sched:        orch,
-			Routes:       router,
 			Callbacks:    b.Invoker(),
 			Gate:         b.Gate(),
 		})
@@ -63,7 +70,7 @@ func buildTestEngine(t *testing.T) (*Engine, *bytes.Buffer) {
 	t.Helper()
 	reg := scriptengine.NewRegistry()
 	var buf bytes.Buffer
-	log := posix.NewLogger()
+	log := newTestLogger()
 	log.SetOutput(&buf)
 	registerTestHostModule(testHostDeps{reg: reg, ctx: context.Background(), log: log, factory: func(node domain.ProcessNode) spawn.ProcessRepository {
 		return posix.NewProcessRepository(node, nil)
@@ -160,7 +167,7 @@ func buildTestEngineWithRouterCtx(t *testing.T, ctx context.Context, router *ech
 	t.Helper()
 	reg := scriptengine.NewRegistry()
 	var buf bytes.Buffer
-	log := posix.NewLogger()
+	log := newTestLogger()
 	log.SetOutput(&buf)
 	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: func(node domain.ProcessNode) spawn.ProcessRepository {
 		return posix.NewProcessRepository(node, nil)
@@ -316,7 +323,7 @@ func (f *e2eFakeProc) Output() (string, string) { return "", "" }
 func TestScriptEndToEndManualTrigger(t *testing.T) {
 	startC := make(chan string, 8)
 	router := echo.New()
-	log := posix.NewLogger()
+	log := newTestLogger()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -489,7 +496,7 @@ func TestScriptEnvIntBoolList(t *testing.T) {
 func TestScriptSchedulerEvery(t *testing.T) {
 	startC := make(chan string, 8)
 	router := echo.New()
-	log := posix.NewLogger()
+	log := newTestLogger()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -557,7 +564,7 @@ func TestScriptLifecycleCallbacks(t *testing.T) {
 	startMarker := filepath.Join(dir, "onstart")
 	exitMarker := filepath.Join(dir, "onexit")
 	router := echo.New()
-	log := posix.NewLogger()
+	log := newTestLogger()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -608,7 +615,7 @@ func scriptTestFileExists(path string) bool {
 func TestScriptReadinessFunc(t *testing.T) {
 	startC := make(chan string, 8)
 	router := echo.New()
-	log := posix.NewLogger()
+	log := newTestLogger()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -690,7 +697,7 @@ func runChainBinding(t *testing.T, src string) (order []string, runErr error) {
 	t.Helper()
 	startC := make(chan string, 16)
 	router := echo.New()
-	log := posix.NewLogger()
+	log := newTestLogger()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -994,7 +1001,7 @@ func TestLowerName(t *testing.T) {
 func runRealChainBinding(t *testing.T, src string) error {
 	t.Helper()
 	router := echo.New()
-	log := posix.NewLogger()
+	log := newTestLogger()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -1083,7 +1090,7 @@ func TestChainBindingFileLogValidationError(t *testing.T) {
 // and the per-file overrides.
 func TestChainBindingLogRotate(t *testing.T) {
 	router := echo.New()
-	log := posix.NewLogger()
+	log := newTestLogger()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -1149,7 +1156,7 @@ func TestChainBindingLogRotate(t *testing.T) {
 // surfaced to the script.
 func TestChainBindingLogRotateInvalid(t *testing.T) {
 	router := echo.New()
-	log := posix.NewLogger()
+	log := newTestLogger()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -1310,7 +1317,7 @@ func TestScriptCopyOptions(t *testing.T) {
 func TestParallelNodeCallbacksAreSerialized(t *testing.T) {
 	const nodes = 8
 
-	log := posix.NewLogger()
+	log := newTestLogger()
 	factory := func(node domain.ProcessNode) spawn.ProcessRepository {
 		return posix.NewProcessRepository(node, nil)
 	}
@@ -1320,6 +1327,9 @@ func TestParallelNodeCallbacksAreSerialized(t *testing.T) {
 	reg.Register("ezx", func(b scriptengine.Binder) any {
 		return script.NewEzxModule(script.Deps{
 			Ctx:          context.Background(),
+			Env:          env.NewService(),
+			Crypto:       crypto.NewService(),
+			Route:        route.NewService(nil, b.Invoker()),
 			Log:          log,
 			Proc:         factory,
 			Chain:        orch,
@@ -1432,3 +1442,15 @@ func TestRunFileTypeScript(t *testing.T) {
 		t.Fatalf("RunFile(.ts): %v", err)
 	}
 }
+
+// testLogger is a minimal logging.Logger for driver tests.
+type testLogger struct{}
+
+func (testLogger) SetOutput(io.Writer)        {}
+func (testLogger) Debug(string, ...any)       {}
+func (testLogger) Info(string, ...any)        {}
+func (testLogger) Warn(string, ...any)        {}
+func (testLogger) Error(string, ...any)       {}
+func (testLogger) Enabled(logging.Level) bool { return true }
+
+func newTestLogger() testLogger { return testLogger{} }

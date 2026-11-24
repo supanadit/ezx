@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/logger"
 	"github.com/supanadit/ezx/pkg/exit"
+	"github.com/supanadit/ezx/pkg/logging"
 	"github.com/supanadit/ezx/rotator"
 	"github.com/supanadit/ezx/spawn"
 )
@@ -34,7 +34,7 @@ type ProcessFactory func(node domain.ProcessNode) spawn.ProcessRepository
 // Service is the supervisor. It composes the module Ports to run a ProcessChain.
 type Service struct {
 	proc   ProcessFactory
-	log    logger.Logger
+	log    logging.Logger
 	health HealthService
 
 	// deps holds the driven-side ports the supervisor consumes (file
@@ -65,7 +65,7 @@ type Service struct {
 // carries the driven-side OS capabilities the supervisor consumes.
 func NewService(
 	proc ProcessFactory,
-	log logger.Logger,
+	log logging.Logger,
 	health HealthService,
 	deps Deps,
 ) *Service {

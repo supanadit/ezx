@@ -15,6 +15,7 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/supanadit/ezx/chain"
+	"github.com/supanadit/ezx/crypto"
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/env"
 	"github.com/supanadit/ezx/health"
@@ -26,8 +27,10 @@ import (
 	"github.com/supanadit/ezx/logger"
 	"github.com/supanadit/ezx/orchestrator"
 	"github.com/supanadit/ezx/pkg/exit"
+	"github.com/supanadit/ezx/pkg/logging"
 	"github.com/supanadit/ezx/pkg/scriptengine"
 	"github.com/supanadit/ezx/rotator"
+	"github.com/supanadit/ezx/route"
 	"github.com/supanadit/ezx/runtime"
 	"github.com/supanadit/ezx/spawn"
 )
@@ -61,7 +64,7 @@ func main() {
 		// signal.NotifyContext's unexported *signal.signalCtx instead.
 		fx.Provide(func() context.Context { return ctx }),
 		fx.Provide(
-			fx.Annotate(posix.NewLogger, fx.As(new(logger.Logger))),
+			fx.Annotate(logger.NewService, fx.As(new(logging.Logger))),
 			posix.NewAdapter,
 			func() *posix.Reaper { return reaper },
 			func() *echo.Echo { return echo.New() },
@@ -197,7 +200,7 @@ func provideScriptFactory(reaper *posix.Reaper) script.ProcessFactory {
 
 // provideRotatorFactory provides the per-node app-owned log rotator used by the
 // orchestrator for nodes that set logRotate.
-func provideRotatorFactory(log logger.Logger) rotator.Factory {
+func provideRotatorFactory(log logging.Logger) rotator.Factory {
 	return func() rotator.Rotator { return posix.NewRotator(log) }
 }
 
@@ -228,7 +231,7 @@ func wireLogRotator(s *orchestrator.Service, f rotator.Factory) {
 // registry. It is pure composition: delivery types + module Ports only.
 func registerHostModules(
 	ctx context.Context,
-	log logger.Logger,
+	log logging.Logger,
 	factory script.ProcessFactory,
 	orch *orchestrator.Service,
 	ready orchestrator.HealthService,
@@ -241,6 +244,8 @@ func registerHostModules(
 		return script.NewEzxModule(script.Deps{
 			Ctx:          ctx,
 			Env:          envSvc,
+			Crypto:       crypto.NewService(),
+			Route:        route.NewService(e, b.Invoker()),
 			Log:          log,
 			Proc:         factory,
 			Execer:       adapter,
@@ -250,7 +255,6 @@ func registerHostModules(
 			ChainService: chain.NewService(),
 			Ready:        ready,
 			Sched:        orch,
-			Routes:       e,
 			Callbacks:    b.Invoker(),
 			Gate:         b.Gate(),
 		})

@@ -2,6 +2,8 @@ package repository
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -132,7 +134,7 @@ func TestDownloadVerifiesSha256(t *testing.T) {
 	if int(n) != len(body) {
 		t.Fatalf("bytes = %d, want %d", n, len(body))
 	}
-	if digest != SHA256Hex(body) {
+	if digest != testSHA256Hex(body) {
 		t.Fatalf("digest = %s", digest)
 	}
 	data, err := os.ReadFile(dst)
@@ -153,4 +155,11 @@ func TestDownloadVerifiesSha256(t *testing.T) {
 	if _, err := os.Lstat(dst2); !os.IsNotExist(err) {
 		t.Fatalf("bad file was not cleaned up: %v", err)
 	}
+}
+
+// testSHA256Hex is the local digest helper: the crypto module owns the
+// production implementation and the repository layer must not import it.
+func testSHA256Hex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }

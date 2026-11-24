@@ -1,20 +1,14 @@
-// Package script is the JS delivery adapter: host modules exposed to user
-// scripts under the "ezx" namespace, e.g. require("ezx/log"). Each module is
-// a Go struct whose exported methods become the script-visible API. The
-// package is scripting-language agnostic — engine types never appear here.
 package script
 
-import (
-	"github.com/supanadit/ezx/logger"
-)
+import "github.com/supanadit/ezx/pkg/logging"
 
 // LogModule exposes ezx.log: debug/info/warn/error logging to scripts.
 type LogModule struct {
-	log logger.Logger
+	log logging.Logger
 }
 
-// NewLogModule returns a LogModule backed by the given Logger.
-func NewLogModule(log logger.Logger) *LogModule {
+// NewLogModule returns a LogModule backed by the given logger.
+func NewLogModule(log logging.Logger) *LogModule {
 	return &LogModule{log: log}
 }
 
@@ -31,4 +25,4 @@ func (m *LogModule) Warn(format string, args ...any) { m.log.Warn(format, args..
 func (m *LogModule) Error(format string, args ...any) { m.log.Error(format, args...) }
 
 // Enabled reports whether the given level is emitted.
-func (m *LogModule) Enabled(level logger.Level) bool { return m.log.Enabled(level) }
+func (m *LogModule) Enabled(level logging.Level) bool { return m.log.Enabled(level) }

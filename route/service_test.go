@@ -1,4 +1,4 @@
-package script
+package route
 
 import (
 	"encoding/json"
@@ -24,9 +24,9 @@ func (fakeInvoker) Call(fn any, _ ...any) (any, error) {
 	return f()
 }
 
-func TestApiModuleRoutes(t *testing.T) {
+func TestServiceRoutes(t *testing.T) {
 	e := echo.New()
-	m := NewApiModule(e, fakeInvoker{})
+	m := NewService(e, fakeInvoker{})
 
 	postFn := func() (any, error) { return map[string]any{"ok": true, "type": "full"}, nil }
 	getFn := func() (any, error) { return "hello", nil }
@@ -69,23 +69,23 @@ func TestApiModuleRoutes(t *testing.T) {
 	}
 }
 
-func TestApiModuleNoServer(t *testing.T) {
-	m := NewApiModule(nil, fakeInvoker{}) // nil router = no server configured
-	if err := m.Get("/x", func() (any, error) { return nil, nil }); err != ErrNoAPIServer {
-		t.Fatalf("Get with nil router err = %v, want ErrNoAPIServer", err)
+func TestServiceNoServer(t *testing.T) {
+	m := NewService(nil, fakeInvoker{}) // nil router = no server configured
+	if err := m.Get("/x", func() (any, error) { return nil, nil }); err != ErrNoServer {
+		t.Fatalf("Get with nil router err = %v, want ErrNoServer", err)
 	}
 }
 
-func TestApiModuleNoCallbacks(t *testing.T) {
-	m := NewApiModule(echo.New(), nil) // nil invoker = engine without callbacks
+func TestServiceNoCallbacks(t *testing.T) {
+	m := NewService(echo.New(), nil) // nil invoker = engine without callbacks
 	if err := m.Get("/x", func() (any, error) { return nil, nil }); err != ErrNoCallbacks {
 		t.Fatalf("Get with nil invoker err = %v, want ErrNoCallbacks", err)
 	}
 }
 
-func TestApiModuleDuplicateRoute(t *testing.T) {
+func TestServiceDuplicateRoute(t *testing.T) {
 	e := echo.New()
-	m := NewApiModule(e, fakeInvoker{})
+	m := NewService(e, fakeInvoker{})
 	fn := func() (any, error) { return nil, nil }
 	if err := m.Get("/dup", fn); err != nil {
 		t.Fatalf("first Get: %v", err)

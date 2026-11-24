@@ -242,59 +242,6 @@ func TestFSWhich(t *testing.T) {
 	}
 }
 
-func TestEnvInt(t *testing.T) {
-	m := NewEnvModule(fakeEnvService{})
-	t.Setenv("EZX_INT", "42")
-	n, err := m.Int("EZX_INT")
-	if err != nil || n != 42 {
-		t.Fatalf("Int = %d, %v; want 42", n, err)
-	}
-	// default when unset
-	if n, err := m.Int("EZX_INT_UNSET", 7); err != nil || n != 7 {
-		t.Fatalf("Int(unset, 7) = %d, %v; want 7", n, err)
-	}
-	// non-integer throws
-	t.Setenv("EZX_BAD_INT", "abc")
-	if _, err := m.Int("EZX_BAD_INT"); err == nil {
-		t.Fatal("Int(non-integer) should error")
-	}
-}
-
-func TestEnvBool(t *testing.T) {
-	m := NewEnvModule(fakeEnvService{})
-	t.Setenv("EZX_BOOL", "true")
-	if !m.Bool("EZX_BOOL") {
-		t.Fatal("Bool(true) = false, want true")
-	}
-	t.Setenv("EZX_BOOL", "off")
-	if m.Bool("EZX_BOOL") {
-		t.Fatal("Bool(off) = true, want false")
-	}
-	if m.Bool("EZX_BOOL_UNSET") {
-		t.Fatal("Bool(unset) = true, want false")
-	}
-	if !m.Bool("EZX_BOOL_UNSET", true) {
-		t.Fatal("Bool(unset, true) = false, want true")
-	}
-}
-
-func TestEnvList(t *testing.T) {
-	m := NewEnvModule(fakeEnvService{})
-	t.Setenv("EZX_LIST", "a, b,,c")
-	got := m.List("EZX_LIST", ",")
-	want := []string{"a", "b", "c"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("List = %v, want %v", got, want)
-	}
-	// unset returns default (or empty)
-	if got := m.List("EZX_LIST_UNSET", ","); len(got) != 0 {
-		t.Fatalf("List(unset) = %v, want empty", got)
-	}
-	if got := m.List("EZX_LIST_UNSET", ",", []string{"x"}); !reflect.DeepEqual(got, []string{"x"}) {
-		t.Fatalf("List(unset, def) = %v, want [x]", got)
-	}
-}
-
 func TestShellQuote(t *testing.T) {
 	m := NewShellModule()
 	if got := m.Quote("it's a value"); got != "'it'\\''s a value'" {

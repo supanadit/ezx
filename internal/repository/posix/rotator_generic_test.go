@@ -12,18 +12,18 @@ import (
 	"time"
 
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/logger"
+	"github.com/supanadit/ezx/pkg/logging"
 	"github.com/supanadit/ezx/rotator"
 )
 
-// testLogger is a silent logger.Logger.
+// testLogger is a silent logging.Logger.
 type testLogger struct{}
 
-func (testLogger) Debug(string, ...any)      {}
-func (testLogger) Info(string, ...any)       {}
-func (testLogger) Warn(string, ...any)       {}
-func (testLogger) Error(string, ...any)      {}
-func (testLogger) Enabled(logger.Level) bool { return false }
+func (testLogger) Debug(string, ...any)       {}
+func (testLogger) Info(string, ...any)        {}
+func (testLogger) Warn(string, ...any)        {}
+func (testLogger) Error(string, ...any)       {}
+func (testLogger) Enabled(logging.Level) bool { return false }
 
 // fakeTarget records the signals a rotation pass sends.
 type fakeTarget struct {
