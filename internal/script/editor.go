@@ -1,16 +1,44 @@
 package script
 
-import "github.com/supanadit/ezx/domain"
+type FileEditorPort interface {
+	Path() string
+	Read() (string, error)
+	ReadLines() ([]string, error)
+	WriteLines(lines []string) error
+	Replace(content string) error
+	Append(content string) error
+	Remove(pattern string) error
+	Ensure(line string) error
+	Upsert(pattern, value string) error
+	InsertBefore(pattern, content string) error
+	InsertAfter(pattern, content string) error
+	ReplaceBlock(startPattern, endPattern, value string) error
+	SetBlock(startPattern, endPattern, marker, value string) error
+}
 
 // EditorOpener is the local driven-side Port for the editor module (R10): the
 // delivery layer declares what it needs and never imports the concrete editor
 // adapter.
 type EditorOpener interface {
-	OpenFileEditor(path string) domain.FileEditor
+	OpenFileEditor(path string) interface {
+		Path() string
+		Read() (string, error)
+		ReadLines() ([]string, error)
+		WriteLines(lines []string) error
+		Replace(content string) error
+		Append(content string) error
+		Remove(pattern string) error
+		Ensure(line string) error
+		Upsert(pattern, value string) error
+		InsertBefore(pattern, content string) error
+		InsertAfter(pattern, content string) error
+		ReplaceBlock(startPattern, endPattern, value string) error
+		SetBlock(startPattern, endPattern, marker, value string) error
+	}
 }
 
 // EditorModule exposes ezx.editor: open(path) returns a file-editor object
-// whose methods edit the target file. It wraps domain.FileEditor.
+// whose methods edit the target file. It wraps FileEditor.
 type EditorModule struct {
 	opener EditorOpener
 }
@@ -36,12 +64,12 @@ func (m *EditorModule) Open(path string, opts ...EditorOptions) *FileEditor {
 	return &FileEditor{inner: m.opener.OpenFileEditor(path), opts: o}
 }
 
-// FileEditor wraps domain.FileEditor so its methods are reflected onto the
+// FileEditor wraps FileEditor so its methods are reflected onto the
 // script-visible object with friendly names. It also carries the per-file
 // options and the current scope view used by the fluent verbs (see
 // editor_scope.go).
 type FileEditor struct {
-	inner domain.FileEditor
+	inner FileEditorPort
 	// opts is the per-file profile (separator/comment) resolved at open time.
 	opts EditorOptions
 	// view is the current scope (nil = whole file).

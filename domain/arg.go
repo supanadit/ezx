@@ -51,10 +51,10 @@ type ArgOperation struct {
 	// ${VAR,,}, snake-to-kebab for flag names).
 	NameTransform NameTransform
 	// NameTransformFunc overrides NameTransform for custom name transformation.
-	NameTransformFunc NameTransformFunc
+	NameTransformFunc func(name string) string
 	// ValueTransformFunc applies a custom transformation to the resolved value before
 	// formatting/interpolation (e.g., quoting, escaping, normalization).
-	ValueTransformFunc ValueTransformFunc
+	ValueTransformFunc func(value string) string
 }
 
 // ArgFormat enumerates how a Flag and resolved Value are assembled into CLI arguments.
@@ -78,4 +78,3 @@ const (
 // counterpart of ProcessFunc/ContentFunc for file provisioning, covering complex cases
 // that cannot be expressed declaratively (component dispatch via a case statement,
 // cross-argument logic, temp-file + --config-file hybrids).
-type ArgsFunc func(environ []string) ([]string, error)

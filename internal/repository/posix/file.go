@@ -280,7 +280,7 @@ func interpolate(s string, src envSource) string {
 
 // interpolateFormatted expands placeholders, applying ValueTransformFunc to the value
 // and ValueFormat to the ${value} substitution. Used for content templates.
-func interpolateFormatted(s string, src envSource, format domain.ValueFormat, transform domain.ValueTransformFunc) string {
+func interpolateFormatted(s string, src envSource, format domain.ValueFormat, transform func(string) string) string {
 	s = interpolationPattern.ReplaceAllStringFunc(s, func(m string) string {
 		switch m {
 		case "${value}":
@@ -714,7 +714,7 @@ func opCopy(op domain.FileOperation, target string, src envSource) error {
 	return os.WriteFile(target, buf.Bytes(), 0o644)
 }
 
-// fileEditor implements domain.FileEditor by delegating to the same operations
+// fileEditor implements the callback editor port by delegating to the same operations
 // used by the declarative Operations path. It wraps a target file path.
 type fileEditor struct {
 	target string
@@ -723,12 +723,40 @@ type fileEditor struct {
 // OpenFileEditor returns a FileEditor bound to the given target path. It lets
 // host modules (e.g. the ezx.editor script module) expose the file-editing
 // surface to scripts.
-func OpenFileEditor(target string) domain.FileEditor {
+func OpenFileEditor(target string) interface {
+	Path() string
+	Read() (string, error)
+	ReadLines() ([]string, error)
+	WriteLines(lines []string) error
+	Replace(content string) error
+	Append(content string) error
+	Remove(pattern string) error
+	Ensure(line string) error
+	Upsert(pattern, value string) error
+	InsertBefore(pattern, content string) error
+	InsertAfter(pattern, content string) error
+	ReplaceBlock(startPattern, endPattern, value string) error
+	SetBlock(startPattern, endPattern, marker, value string) error
+} {
 	return newFileEditor(target)
 }
 
 // newFileEditor returns a FileEditor bound to the given target path.
-func newFileEditor(target string) domain.FileEditor {
+func newFileEditor(target string) interface {
+	Path() string
+	Read() (string, error)
+	ReadLines() ([]string, error)
+	WriteLines(lines []string) error
+	Replace(content string) error
+	Append(content string) error
+	Remove(pattern string) error
+	Ensure(line string) error
+	Upsert(pattern, value string) error
+	InsertBefore(pattern, content string) error
+	InsertAfter(pattern, content string) error
+	ReplaceBlock(startPattern, endPattern, value string) error
+	SetBlock(startPattern, endPattern, marker, value string) error
+} {
 	return &fileEditor{target: target}
 }
 

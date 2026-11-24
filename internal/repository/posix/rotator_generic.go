@@ -194,9 +194,9 @@ func targetAvailable(target rotator.Target) bool {
 // compress and prune — so a rename+compress can never archive bytes the app
 // writes before it reopens (compressing first is the classic bug).
 func (r *Rotator) rotatePass(cfg domain.LogRotateConfig, target rotator.Target) {
-	reopen := cfg.ReopenModeOrDefault()
+	reopen := repository.ReopenModeOrDefault(cfg)
 	if reopen == domain.ReopenSignal && !targetAvailable(target) {
-		if cfg.OnMissingPidOrDefault() == domain.OnMissingPidFail {
+		if repository.OnMissingPidOrDefault(cfg) == domain.OnMissingPidFail {
 			r.log.Error("logRotate: no reopen target (process not running); aborting pass without touching files")
 		} else {
 			r.log.Warn("logRotate: no reopen target (process not running); skipping pass")

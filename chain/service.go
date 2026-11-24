@@ -281,12 +281,12 @@ func validateLogRotate(n *domain.ProcessNode) error {
 			return fmt.Errorf("node %q: logRotate files[%d] has an empty include pattern", n.Name, i)
 		}
 	}
-	switch cfg.ReopenModeOrDefault() {
+	switch reopenModeOrDefault(cfg) {
 	case domain.ReopenSignal, domain.ReopenCopyTruncate:
 	default:
 		return fmt.Errorf("node %q: logRotate has unknown reopen %q (want %q or %q)", n.Name, cfg.Reopen, domain.ReopenSignal, domain.ReopenCopyTruncate)
 	}
-	switch cfg.OnMissingPidOrDefault() {
+	switch onMissingPidOrDefault(cfg) {
 	case domain.OnMissingPidSkip, domain.OnMissingPidFail:
 	default:
 		return fmt.Errorf("node %q: logRotate has unknown onMissingPid %q (want %q or %q)", n.Name, cfg.OnMissingPid, domain.OnMissingPidSkip, domain.OnMissingPidFail)
@@ -294,7 +294,7 @@ func validateLogRotate(n *domain.ProcessNode) error {
 	if cfg.Interval < 0 {
 		return fmt.Errorf("node %q: logRotate interval must not be negative", n.Name)
 	}
-	if cfg.ReopenModeOrDefault() == domain.ReopenSignal && cfg.Signal == "" {
+	if reopenModeOrDefault(cfg) == domain.ReopenSignal && cfg.Signal == "" {
 		// A group signal is optional only when every file carries its own;
 		// the single-file shorthand has no per-file slot, so it must set it.
 		if len(cfg.Files) == 0 {
@@ -318,4 +318,17 @@ func validateLogRotate(n *domain.ProcessNode) error {
 		}
 	}
 	return nil
+}
+
+func reopenModeOrDefault(cfg *domain.LogRotateConfig) domain.ReopenMode {
+	if cfg.Reopen == "" {
+		return domain.ReopenSignal
+	}
+	return cfg.Reopen
+}
+func onMissingPidOrDefault(cfg *domain.LogRotateConfig) domain.OnMissingPidMode {
+	if cfg.OnMissingPid == "" {
+		return domain.OnMissingPidSkip
+	}
+	return cfg.OnMissingPid
 }

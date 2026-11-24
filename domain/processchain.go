@@ -151,7 +151,6 @@ type ProcessNode struct {
 // single-threaded engine whose script is executing rather than parked inside
 // the chain call). The delivery layer supplies it; a nil gate means callbacks
 // run unconditionally.
-type CallbackGate func(fn func()) bool
 
 // ProcessChain holds the nodes of a process dependency graph. The canonical
 // flat form is Nodes (with explicit DependsOn edges); Roots/Children is the
@@ -167,7 +166,7 @@ type ProcessChain struct {
 	// a single-threaded scripting engine is entered only while the script is
 	// parked inside the chain call. Go-only (not script-visible): the delivery
 	// layer injects it, scripts cannot set it.
-	Gate CallbackGate `goja:"-"`
+	Gate func(fn func()) bool `goja:"-"`
 
 	// ExecDefault, when explicitly false, disables the implicit exec of a lone
 	// chain node: a single node with no Restart/Scheduler/Health would

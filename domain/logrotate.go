@@ -126,36 +126,9 @@ type LogRotateConfig struct {
 
 // ReopenModeOrDefault returns the configured reopen mode, defaulting to
 // ReopenSignal.
-func (c LogRotateConfig) ReopenModeOrDefault() ReopenMode {
-	if c.Reopen == "" {
-		return ReopenSignal
-	}
-	return c.Reopen
-}
 
 // OnMissingPidOrDefault returns the configured missing-PID policy, defaulting
 // to OnMissingPidSkip.
-func (c LogRotateConfig) OnMissingPidOrDefault() OnMissingPidMode {
-	if c.OnMissingPid == "" {
-		return OnMissingPidSkip
-	}
-	return c.OnMissingPid
-}
 
 // IncludePatterns returns the effective include list: Files when set, otherwise
 // the single FilePath shorthand.
-func (c LogRotateConfig) IncludePatterns() []string {
-	if len(c.Files) > 0 {
-		out := make([]string, 0, len(c.Files))
-		for _, f := range c.Files {
-			if f.Include != "" {
-				out = append(out, f.Include)
-			}
-		}
-		return out
-	}
-	if c.FilePath != "" {
-		return []string{c.FilePath}
-	}
-	return nil
-}

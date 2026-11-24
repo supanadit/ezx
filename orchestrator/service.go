@@ -56,7 +56,7 @@ type Service struct {
 
 	mu        sync.Mutex
 	active    int
-	triggers  map[string]*domain.Trigger
+	triggers  map[string]*trigger
 	schedules map[string]func(time.Time) time.Time
 }
 
@@ -76,7 +76,7 @@ func NewService(
 		deps:      deps,
 		now:       time.Now,
 		sleep:     time.After,
-		triggers:  make(map[string]*domain.Trigger),
+		triggers:  make(map[string]*trigger),
 		schedules: make(map[string]func(time.Time) time.Time),
 	}
 }
@@ -204,7 +204,7 @@ type coordinator struct {
 	// gate admits script callbacks (onStart/onReady/onExit/readinessFunc) for
 	// this chain. Nil when the chain carries none, in which case callbacks run
 	// directly (see runCallback).
-	gate domain.CallbackGate
+	gate func(fn func()) bool
 
 	mu      sync.Mutex
 	entries []*nodeEntry
@@ -1090,7 +1090,7 @@ func (s *Service) logConfig(node domain.ProcessNode) domain.LogConfig {
 
 // registerTrigger records the trigger for a scheduled node so scripts can fire
 // it by name (scheduler.trigger("backup-full")).
-func (s *Service) registerTrigger(name string, t *domain.Trigger) {
+func (s *Service) registerTrigger(name string, t *trigger) {
 	s.mu.Lock()
 	s.triggers[name] = t
 	s.mu.Unlock()
@@ -1170,7 +1170,7 @@ func (s *Service) runScheduled(ctx context.Context, node domain.ProcessNode) err
 	lc := s.logConfig(node)
 
 	done := make(chan struct{})
-	trigger := domain.NewTrigger(done)
+	trigger := newTrigger(done)
 	s.registerTrigger(node.Name, trigger)
 	defer s.unregisterTrigger(node.Name)
 	defer close(done)
@@ -1329,7 +1329,7 @@ func (s *Service) runTick(d tickDeps) error {
 }
 
 // triggerFor returns the live trigger for a scheduled node, or nil.
-func (s *Service) triggerFor(name string) *domain.Trigger {
+func (s *Service) triggerFor(name string) *trigger {
 	s.mu.Lock()
 	t := s.triggers[name]
 	s.mu.Unlock()
@@ -1415,4 +1415,66 @@ type Deps struct {
 	Signals SignalForwarder
 	Cron    CronParser
 	Chain   ChainService
+}
+
+// Trigger machinery for scheduled nodes (moved from domain).
+type trigger struct {
+	fire     chan struct{}
+	done     chan struct{}
+	inflight chan struct{}
+}
+
+// NewTrigger returns a Trigger that is live until done is closed. inflight is
+// a 1-slot semaphore held while a tick runs; fire requests are dropped while
+// it is held (fire-and-forget, skip-if-in-flight).
+func newTrigger(done chan struct{}) *trigger {
+	return &trigger{
+		fire:     make(chan struct{}, 1),
+		done:     done,
+		inflight: make(chan struct{}, 1),
+	}
+}
+
+// Fire requests an immediate tick. It is non-blocking: if a tick is already
+// running, the request is dropped (skip-if-in-flight); otherwise it is queued
+// for the next loop iteration (at most one pending request). Returns false if
+// the scheduler has been drained.
+func (t *trigger) Fire() bool {
+	select {
+	case <-t.done:
+		return false
+	default:
+	}
+	if t.InFlight() {
+		return false
+	}
+	select {
+	case t.fire <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+// C returns a channel that receives when an immediate tick is requested.
+// It is consumed by the ticker loop.
+func (t *trigger) C() <-chan struct{} { return t.fire }
+
+// Acquire claims the in-flight slot. Returns false if a tick is already
+// running. The caller must Release when the tick completes.
+func (t *trigger) Acquire() bool {
+	select {
+	case t.inflight <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+// Release frees the in-flight slot.
+func (t *trigger) Release() { <-t.inflight }
+
+// InFlight reports whether a tick is currently running.
+func (t *trigger) InFlight() bool {
+	return len(t.inflight) > 0
 }

@@ -25,12 +25,40 @@ type FileProvision struct {
 	// ContentFunc generates the entire file content from the environment, optionally
 	// reading existing content via FileEditor for merging. When set, Operations are
 	// ignored. The returned string is written to Path, then Permission/Owner apply.
-	ContentFunc ContentFunc
+	ContentFunc func(editor interface {
+		Path() string
+		Read() (string, error)
+		ReadLines() ([]string, error)
+		WriteLines(lines []string) error
+		Replace(content string) error
+		Append(content string) error
+		Remove(pattern string) error
+		Ensure(line string) error
+		Upsert(pattern, value string) error
+		InsertBefore(pattern, content string) error
+		InsertAfter(pattern, content string) error
+		ReplaceBlock(startPattern, endPattern, value string) error
+		SetBlock(startPattern, endPattern, marker, value string) error
+	}, environ []string) (string, error)
 	// ProcessFunc provides full custom file processing via FileEditor. When set,
 	// Operations and ContentFunc are ignored. Permission/Owner apply after it runs.
 	// Use for logic that cannot be expressed declaratively (PHP injection, stateful
 	// config, block state machines, cross-file operations).
-	ProcessFunc ProcessFunc
+	ProcessFunc func(editor interface {
+		Path() string
+		Read() (string, error)
+		ReadLines() ([]string, error)
+		WriteLines(lines []string) error
+		Replace(content string) error
+		Append(content string) error
+		Remove(pattern string) error
+		Ensure(line string) error
+		Upsert(pattern, value string) error
+		InsertBefore(pattern, content string) error
+		InsertAfter(pattern, content string) error
+		ReplaceBlock(startPattern, endPattern, value string) error
+		SetBlock(startPattern, endPattern, marker, value string) error
+	}, environ []string) error
 	// Permission is the file mode to set after writing (e.g., 0640); zero means preserve existing.
 	Permission os.FileMode
 	// Owner is the user:group to set (e.g., "postgres:postgres"); empty means preserve.
@@ -80,73 +108,19 @@ type FileOperation struct {
 	NameTransform NameTransform
 	// NameTransformFunc overrides NameTransform for custom name transformation
 	// (e.g., converting UPPER_SNAKE to PascalCase). Applied to the captured name.
-	NameTransformFunc NameTransformFunc
+	NameTransformFunc func(name string) string
 	// ValueTransformFunc applies a custom transformation to the value before ValueFormat
 	// (e.g., escaping, normalization, custom typing).
-	ValueTransformFunc ValueTransformFunc
+	ValueTransformFunc func(value string) string
 	// LineFunc generates the config line from the resolved name and value, overriding the
 	// Value template. Useful for type-aware output (e.g., PHP define() with array/boolean
 	// detection) that cannot be expressed with ValueFormat alone.
-	LineFunc LineFunc
+	LineFunc func(name, value string) string
 	// ValueFormat controls how ${value} is formatted during interpolation.
 	ValueFormat ValueFormat
 	// When is an optional per-operation env-var condition. If empty, always applies.
 	When EnvCondition
 }
-
-// FileEditor exposes all file operations as methods, letting callback developers compose
-// the same building blocks used by declarative Operations without reimplementing
-// regex/line/block logic. Implementations wrap a target file.
-type FileEditor interface {
-	// Path returns the target file path.
-	Path() string
-	// Read returns the entire file content; empty string if the file is missing.
-	Read() (string, error)
-	// ReadLines returns the file as a slice of lines.
-	ReadLines() ([]string, error)
-	// WriteLines replaces the file content with the given lines.
-	WriteLines(lines []string) error
-	// Replace overwrites the entire file content. Creates the file if missing.
-	Replace(content string) error
-	// Append adds content at the end of the file.
-	Append(content string) error
-	// Remove removes all lines matching the regex pattern.
-	Remove(pattern string) error
-	// Ensure ensures a line exists; appends if not found.
-	Ensure(line string) error
-	// Upsert removes lines matching pattern, then appends value.
-	Upsert(pattern, value string) error
-	// InsertBefore inserts content before the first line matching pattern.
-	InsertBefore(pattern, content string) error
-	// InsertAfter inserts content after the first line matching pattern.
-	InsertAfter(pattern, content string) error
-	// ReplaceBlock replaces the block from startPattern to endPattern with value.
-	ReplaceBlock(startPattern, endPattern, value string) error
-	// SetBlock removes the block (startPattern→endPattern) if present, then inserts value
-	// before marker (or appends if marker not found). Idempotent.
-	SetBlock(startPattern, endPattern, marker, value string) error
-}
-
-// NameTransformFunc transforms a captured env var name before interpolation.
-// Overrides NameTransform when set on a FileOperation.
-type NameTransformFunc func(name string) string
-
-// ValueTransformFunc transforms an env var value before ValueFormat is applied.
-type ValueTransformFunc func(value string) string
-
-// LineFunc generates a config line from a resolved name and value.
-// Overrides the Value template when set on a FileOperation.
-type LineFunc func(name, value string) string
-
-// ContentFunc generates the entire file content from the environment.
-// It may read existing content via FileEditor for merging. The returned string is
-// written to the target path. Overrides Operations when set.
-type ContentFunc func(editor FileEditor, environ []string) (string, error)
-
-// ProcessFunc provides full custom file processing via FileEditor.
-// It may read, modify, and write the target file (and secondary files) arbitrarily.
-// Overrides Operations and ContentFunc when set. Permission/Owner apply after it runs.
-type ProcessFunc func(editor FileEditor, environ []string) error
 
 // FileOperationType enumerates file transformation operations.
 type FileOperationType string

@@ -23,7 +23,7 @@ type Process struct {
 	ArgOperations []ArgOperation
 	// ArgsFunc generates CLI arguments from the environment with full control. It overrides
 	// ArgOperations when set and is concatenated after Arguments.
-	ArgsFunc ArgsFunc
+	ArgsFunc func(environ []string) ([]string, error)
 	// Environment is a slice of environment variables in "KEY=VALUE" format (optional; nil or empty means inherit from parent process).
 	Environment []string
 	// FilterEnv removes matching environment variables by exact name from the spawned
