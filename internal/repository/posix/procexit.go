@@ -1,4 +1,4 @@
-package system
+package posix
 
 // procExit carries the outcome of a reaped process.
 type procExit struct {

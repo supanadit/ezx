@@ -9,7 +9,7 @@ import (
 	"github.com/labstack/echo/v4"
 
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/internal/repository/system"
+	"github.com/supanadit/ezx/internal/repository/posix"
 	"github.com/supanadit/ezx/orchestrator"
 	"github.com/supanadit/ezx/process"
 	"github.com/supanadit/ezx/runtime"
@@ -23,7 +23,7 @@ func runChainBinding(t *testing.T, src string) (order []string, runErr error) {
 	t.Helper()
 	startC := make(chan string, 16)
 	router := echo.New()
-	log := system.NewLogger()
+	log := posix.NewLogger()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -158,7 +158,7 @@ func TestChainBindingOneshot(t *testing.T) {
 
 // TestChainBindingOneshotInitDAGExec verifies the "init DAG → exec main"
 // pattern through the real runtime: oneshot deps run to completion, then the
-// exec node fires. The exec node's binary does not exist, so repository.Exec
+// exec node fires. The exec node's binary does not exist, so posix.Exec
 // fails (surfacing an error) instead of replacing the test process — but the
 // oneshots must have run first.
 func TestChainBindingOneshotInitDAGExec(t *testing.T) {
@@ -292,6 +292,6 @@ func TestChainBindingOneshotOnStartRuns(t *testing.T) {
 // testOrchestratorDeps supplies the supervisor's driven-side ports backed by
 // the real OS adapter for the JS chain tests.
 func testOrchestratorDeps() orchestrator.Deps {
-	a := system.NewAdapter()
+	a := posix.NewAdapter()
 	return orchestrator.Deps{Files: a, Args: a, Exec: a, Probes: a, Signals: a, Cron: a}
 }

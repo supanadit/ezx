@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/internal/repository/system"
+	"github.com/supanadit/ezx/internal/repository/posix"
 	"github.com/supanadit/ezx/logger"
 	"github.com/supanadit/ezx/pkg/exit"
 	"github.com/supanadit/ezx/process"
@@ -172,7 +172,7 @@ var _ ProcessExecer = (*fakeExec)(nil)
 // testDeps supplies the supervisor's driven-side ports backed by the real OS
 // adapter (the orchestrator tests exercise real provisioning/arg-building).
 func testDeps() Deps {
-	a := system.NewAdapter()
+	a := posix.NewAdapter()
 	return Deps{Files: a, Args: a, Exec: a, Probes: a, Signals: a, Cron: a}
 }
 

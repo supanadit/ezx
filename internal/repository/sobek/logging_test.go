@@ -11,24 +11,24 @@ import (
 	"github.com/labstack/echo/v4"
 
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/internal/repository/system"
+	"github.com/supanadit/ezx/internal/repository/posix"
 	"github.com/supanadit/ezx/orchestrator"
 	"github.com/supanadit/ezx/process"
 	"github.com/supanadit/ezx/runtime"
 )
 
 // runRealChainBinding runs a JS chain.run against a real orchestrator backed by
-// real system.ProcessRepository handles (so file-backed logs actually write to
+// real posix.ProcessRepository handles (so file-backed logs actually write to
 // disk), returning any error surfaced to the script.
 func runRealChainBinding(t *testing.T, src string) error {
 	t.Helper()
 	router := echo.New()
-	log := system.NewLogger()
+	log := posix.NewLogger()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
 	factory := func(node domain.ProcessNode) process.ProcessRepository {
-		return system.NewProcessRepository(node, nil)
+		return posix.NewProcessRepository(node, nil)
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
 

@@ -1,4 +1,4 @@
-package logrotate
+package posix
 
 import (
 	"compress/gzip"
@@ -48,18 +48,18 @@ func (f *fakeTarget) signals() []os.Signal {
 
 var _ rotator.Target = (*fakeTarget)(nil)
 
-func write(t *testing.T, path, content string) {
+func rotateWrite(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-		t.Fatalf("write %q: %v", path, err)
+		t.Fatalf("rotateWrite %q: %v", path, err)
 	}
 }
 
-func read(t *testing.T, path string) string {
+func rotateRead(t *testing.T, path string) string {
 	t.Helper()
 	b, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("read %q: %v", path, err)
+		t.Fatalf("rotateRead %q: %v", path, err)
 	}
 	return string(b)
 }
@@ -77,7 +77,7 @@ func gunzip(t *testing.T, path string) string {
 	}
 	b, err := io.ReadAll(zr)
 	if err != nil {
-		t.Fatalf("read gz %q: %v", path, err)
+		t.Fatalf("rotateRead gz %q: %v", path, err)
 	}
 	return string(b)
 }
@@ -92,7 +92,7 @@ func exists(path string) bool {
 func TestRotatePassRenamesAndSignals(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "app.log")
-	write(t, path, "0123456789ABCDEFGHIJ") // 20 bytes
+	rotateWrite(t, path, "0123456789ABCDEFGHIJ") // 20 bytes
 
 	cfg := domain.LogRotateConfig{
 		Files:      []domain.LogRotateFile{{Include: filepath.Join(dir, "*.log"), MaxBytes: 10}},
@@ -100,10 +100,10 @@ func TestRotatePassRenamesAndSignals(t *testing.T) {
 		MaxBackups: 3,
 	}
 	target := &fakeTarget{pid: 42}
-	r := New(testLogger{})
+	r := NewRotator(testLogger{})
 	r.rotatePass(cfg, target)
 
-	if got := read(t, path+".1"); got != "0123456789ABCDEFGHIJ" {
+	if got := rotateRead(t, path+".1"); got != "0123456789ABCDEFGHIJ" {
 		t.Fatalf(".1 = %q, want the original 20 bytes", got)
 	}
 	if exists(path) {
@@ -119,16 +119,16 @@ func TestRotatePassRenamesAndSignals(t *testing.T) {
 func TestRotatePassBelowThresholdNoop(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "app.log")
-	write(t, path, "small")
+	rotateWrite(t, path, "small")
 
 	cfg := domain.LogRotateConfig{
 		Files:  []domain.LogRotateFile{{Include: filepath.Join(dir, "*.log"), MaxBytes: 10}},
 		Signal: "USR1",
 	}
 	target := &fakeTarget{pid: 42}
-	New(testLogger{}).rotatePass(cfg, target)
+	NewRotator(testLogger{}).rotatePass(cfg, target)
 
-	if got := read(t, path); got != "small" {
+	if got := rotateRead(t, path); got != "small" {
 		t.Fatalf("file = %q, want untouched", got)
 	}
 	if exists(path + ".1") {
@@ -143,8 +143,8 @@ func TestRotatePassBelowThresholdNoop(t *testing.T) {
 // produce exactly one signal for the pass.
 func TestRotatePassSignalOnceAcrossFiles(t *testing.T) {
 	dir := t.TempDir()
-	write(t, filepath.Join(dir, "access.log"), "0123456789ABCDEF")
-	write(t, filepath.Join(dir, "error.log"), "0123456789ABCDEF")
+	rotateWrite(t, filepath.Join(dir, "access.log"), "0123456789ABCDEF")
+	rotateWrite(t, filepath.Join(dir, "error.log"), "0123456789ABCDEF")
 
 	cfg := domain.LogRotateConfig{
 		Files:      []domain.LogRotateFile{{Include: filepath.Join(dir, "*.log"), MaxBytes: 5}},
@@ -152,7 +152,7 @@ func TestRotatePassSignalOnceAcrossFiles(t *testing.T) {
 		MaxBackups: 2,
 	}
 	target := &fakeTarget{pid: 7}
-	New(testLogger{}).rotatePass(cfg, target)
+	NewRotator(testLogger{}).rotatePass(cfg, target)
 
 	if sigs := target.signals(); len(sigs) != 1 {
 		t.Fatalf("signals = %v, want exactly one for the pass", sigs)
@@ -168,14 +168,14 @@ func TestRotatePassSignalOnceAcrossFiles(t *testing.T) {
 func TestRotatePassCompress(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "app.log")
-	write(t, path, "compress me")
+	rotateWrite(t, path, "compress me")
 
 	cfg := domain.LogRotateConfig{
 		Files:    []domain.LogRotateFile{{Include: path, MaxBytes: 4}},
 		Signal:   "USR1",
 		Compress: true,
 	}
-	New(testLogger{}).rotatePass(cfg, &fakeTarget{pid: 9})
+	NewRotator(testLogger{}).rotatePass(cfg, &fakeTarget{pid: 9})
 
 	if got := gunzip(t, path+".1.gz"); got != "compress me" {
 		t.Fatalf(".1.gz = %q, want compress me", got)
@@ -190,7 +190,7 @@ func TestRotatePassCompress(t *testing.T) {
 func TestRotatePassExcludeAndDedupe(t *testing.T) {
 	dir := t.TempDir()
 	archive := filepath.Join(dir, "app.log.1.gz")
-	write(t, archive, "already an archive")
+	rotateWrite(t, archive, "already an archive")
 
 	cfg := domain.LogRotateConfig{
 		Files: []domain.LogRotateFile{
@@ -200,9 +200,9 @@ func TestRotatePassExcludeAndDedupe(t *testing.T) {
 		Exclude: []string{"*.gz"},
 		Signal:  "USR1",
 	}
-	New(testLogger{}).rotatePass(cfg, &fakeTarget{pid: 3})
+	NewRotator(testLogger{}).rotatePass(cfg, &fakeTarget{pid: 3})
 
-	if got := read(t, archive); got != "already an archive" {
+	if got := rotateRead(t, archive); got != "already an archive" {
 		t.Fatalf("excluded archive changed: %q", got)
 	}
 	if exists(filepath.Join(dir, "app.log.1.1")) {
@@ -214,15 +214,15 @@ func TestRotatePassExcludeAndDedupe(t *testing.T) {
 func TestRotatePassPrune(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "app.log")
-	write(t, path, "1234567890")
-	write(t, path+".1", "old")
-	write(t, path+".2", "older")
+	rotateWrite(t, path, "1234567890")
+	rotateWrite(t, path+".1", "old")
+	rotateWrite(t, path+".2", "older")
 
 	cfg := domain.LogRotateConfig{
 		Files:  []domain.LogRotateFile{{Include: path, MaxBytes: 5, MaxBackups: 1}},
 		Signal: "USR1",
 	}
-	New(testLogger{}).rotatePass(cfg, &fakeTarget{pid: 3})
+	NewRotator(testLogger{}).rotatePass(cfg, &fakeTarget{pid: 3})
 
 	if !exists(path + ".1") {
 		t.Fatalf(".1 should exist")
@@ -237,7 +237,7 @@ func TestRotatePassPrune(t *testing.T) {
 func TestRotatePassOversizedKeepsTail(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "legacy.log")
-	write(t, path, "HEAD-0123456789") // 15 bytes
+	rotateWrite(t, path, "HEAD-0123456789") // 15 bytes
 
 	cfg := domain.LogRotateConfig{
 		Files:  []domain.LogRotateFile{{Include: path}},
@@ -248,7 +248,7 @@ func TestRotatePassOversizedKeepsTail(t *testing.T) {
 			Compress:      true,
 		},
 	}
-	New(testLogger{}).rotatePass(cfg, &fakeTarget{pid: 3})
+	NewRotator(testLogger{}).rotatePass(cfg, &fakeTarget{pid: 3})
 
 	if got := gunzip(t, path+".1.gz"); got != "56789" {
 		t.Fatalf("oversized tail = %q, want last 5 bytes 56789", got)
@@ -259,19 +259,19 @@ func TestRotatePassOversizedKeepsTail(t *testing.T) {
 func TestRotatePassCopyTruncate(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "app.log")
-	write(t, path, "0123456789")
+	rotateWrite(t, path, "0123456789")
 
 	cfg := domain.LogRotateConfig{
 		Files:  []domain.LogRotateFile{{Include: path, MaxBytes: 4}},
 		Reopen: domain.ReopenCopyTruncate,
 	}
 	target := &fakeTarget{pid: 3}
-	New(testLogger{}).rotatePass(cfg, target)
+	NewRotator(testLogger{}).rotatePass(cfg, target)
 
-	if got := read(t, path+".1"); got != "0123456789" {
+	if got := rotateRead(t, path+".1"); got != "0123456789" {
 		t.Fatalf(".1 = %q, want the copied content", got)
 	}
-	if got := read(t, path); got != "" {
+	if got := rotateRead(t, path); got != "" {
 		t.Fatalf("active = %q, want truncated empty", got)
 	}
 	if sigs := target.signals(); len(sigs) != 0 {
@@ -284,15 +284,15 @@ func TestRotatePassCopyTruncate(t *testing.T) {
 func TestRotatePassSkipsWithoutTarget(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "app.log")
-	write(t, path, "0123456789")
+	rotateWrite(t, path, "0123456789")
 
 	cfg := domain.LogRotateConfig{
 		Files:  []domain.LogRotateFile{{Include: path, MaxBytes: 4}},
 		Signal: "USR1",
 	}
-	New(testLogger{}).rotatePass(cfg, &fakeTarget{pid: 0})
+	NewRotator(testLogger{}).rotatePass(cfg, &fakeTarget{pid: 0})
 
-	if got := read(t, path); got != "0123456789" {
+	if got := rotateRead(t, path); got != "0123456789" {
 		t.Fatalf("file = %q, want untouched when no target", got)
 	}
 	if exists(path + ".1") {
@@ -318,11 +318,11 @@ func TestEffectiveResolutions(t *testing.T) {
 	if got := effectiveSignal(group, override); got != "HUP" {
 		t.Errorf("signal override = %q, want HUP", got)
 	}
-	if got := effectiveMaxBytes(domain.LogRotateConfig{}, domain.LogRotateFile{}); got != defaultMaxBytes {
-		t.Errorf("maxBytes default = %d, want %d", got, defaultMaxBytes)
+	if got := effectiveMaxBytes(domain.LogRotateConfig{}, domain.LogRotateFile{}); got != rotateDefaultMaxBytes {
+		t.Errorf("maxBytes default = %d, want %d", got, rotateDefaultMaxBytes)
 	}
-	if got := effectiveMaxBackups(domain.LogRotateConfig{}, domain.LogRotateFile{}); got != defaultMaxBackups {
-		t.Errorf("maxBackups default = %d, want %d", got, defaultMaxBackups)
+	if got := effectiveMaxBackups(domain.LogRotateConfig{}, domain.LogRotateFile{}); got != rotateDefaultMaxBackups {
+		t.Errorf("maxBackups default = %d, want %d", got, rotateDefaultMaxBackups)
 	}
 }
 
@@ -344,14 +344,14 @@ func TestRunWatchesCreatedDirectory(t *testing.T) {
 	target := &fakeTarget{pid: 11}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- New(testLogger{}).Run(ctx, cfg, target) }()
+	go func() { done <- NewRotator(testLogger{}).Run(ctx, cfg, target) }()
 
 	time.Sleep(150 * time.Millisecond)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatalf("mkdir logs: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "app.log"), []byte("0123456789012345678901234567890"), 0o644); err != nil {
-		t.Fatalf("write log: %v", err)
+		t.Fatalf("rotateWrite log: %v", err)
 	}
 
 	archive := filepath.Join(dir, "app.log.1")
@@ -371,7 +371,7 @@ func TestRunWatchesCreatedDirectory(t *testing.T) {
 }
 
 // TestRunWatchesAndRotates verifies the fsnotify watcher path end to end: a
-// write that pushes a file past the threshold triggers a rotation without a
+// rotateWrite that pushes a file past the threshold triggers a rotation without a
 // schedule.
 func TestRunWatchesAndRotates(t *testing.T) {
 	old := rotateThrottle
@@ -380,7 +380,7 @@ func TestRunWatchesAndRotates(t *testing.T) {
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, "app.log")
-	write(t, path, "seed") // under the threshold
+	rotateWrite(t, path, "seed") // under the threshold
 
 	cfg := domain.LogRotateConfig{
 		Files:  []domain.LogRotateFile{{Include: filepath.Join(dir, "*.log"), MaxBytes: 20}},
@@ -389,12 +389,12 @@ func TestRunWatchesAndRotates(t *testing.T) {
 	target := &fakeTarget{pid: 99}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- New(testLogger{}).Run(ctx, cfg, target) }()
+	go func() { done <- NewRotator(testLogger{}).Run(ctx, cfg, target) }()
 
 	// Wait for the watcher to install its watch, then push the file over.
 	time.Sleep(150 * time.Millisecond)
 	if err := os.WriteFile(path, []byte("0123456789012345678901234567890"), 0o644); err != nil {
-		t.Fatalf("write over threshold: %v", err)
+		t.Fatalf("rotateWrite over threshold: %v", err)
 	}
 
 	deadline := time.Now().Add(3 * time.Second)

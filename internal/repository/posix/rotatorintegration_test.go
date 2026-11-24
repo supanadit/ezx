@@ -1,4 +1,4 @@
-package logrotate
+package posix
 
 import (
 	"context"
@@ -52,7 +52,7 @@ func TestRunReopensRealProcess(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() { _ = New(testLogger{}).Run(ctx, cfg, realTarget{pid: cmd.Process.Pid}) }()
+	go func() { _ = NewRotator(testLogger{}).Run(ctx, cfg, realTarget{pid: cmd.Process.Pid}) }()
 
 	archive := logPath + ".1"
 	waitFor(t, 5*time.Second, func() bool {

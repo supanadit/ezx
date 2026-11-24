@@ -17,7 +17,7 @@ import (
 	"github.com/labstack/echo/v4"
 
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/internal/repository/system"
+	"github.com/supanadit/ezx/internal/repository/posix"
 	"github.com/supanadit/ezx/internal/script"
 	"github.com/supanadit/ezx/logger"
 	"github.com/supanadit/ezx/orchestrator"
@@ -38,7 +38,7 @@ type testHostDeps struct {
 
 func registerTestHostModule(d testHostDeps) {
 	reg, ctx, log, factory, orch, router := d.reg, d.ctx, d.log, d.factory, d.orch, d.router
-	adapter := system.NewAdapter()
+	adapter := posix.NewAdapter()
 	reg.Register("ezx", func(b runtime.Binder) any {
 		return script.NewEzxModule(script.Deps{
 			Ctx:       ctx,
@@ -62,10 +62,10 @@ func buildTestEngine(t *testing.T) (*Engine, *bytes.Buffer) {
 	t.Helper()
 	reg := runtime.NewRegistry()
 	var buf bytes.Buffer
-	log := system.NewLogger()
+	log := posix.NewLogger()
 	log.SetOutput(&buf)
 	registerTestHostModule(testHostDeps{reg: reg, ctx: context.Background(), log: log, factory: func(node domain.ProcessNode) process.ProcessRepository {
-		return system.NewProcessRepository(node, nil)
+		return posix.NewProcessRepository(node, nil)
 	}, orch: nil, router: nil})
 	return NewEngine(reg), &buf
 }
@@ -159,10 +159,10 @@ func buildTestEngineWithRouterCtx(t *testing.T, ctx context.Context, router *ech
 	t.Helper()
 	reg := runtime.NewRegistry()
 	var buf bytes.Buffer
-	log := system.NewLogger()
+	log := posix.NewLogger()
 	log.SetOutput(&buf)
 	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: func(node domain.ProcessNode) process.ProcessRepository {
-		return system.NewProcessRepository(node, nil)
+		return posix.NewProcessRepository(node, nil)
 	}, orch: nil, router: router})
 	return NewEngine(reg), &buf
 }
@@ -315,7 +315,7 @@ func (f *e2eFakeProc) Output() (string, string) { return "", "" }
 func TestScriptEndToEndManualTrigger(t *testing.T) {
 	startC := make(chan string, 8)
 	router := echo.New()
-	log := system.NewLogger()
+	log := posix.NewLogger()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -488,7 +488,7 @@ func TestScriptEnvIntBoolList(t *testing.T) {
 func TestScriptSchedulerEvery(t *testing.T) {
 	startC := make(chan string, 8)
 	router := echo.New()
-	log := system.NewLogger()
+	log := posix.NewLogger()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -556,7 +556,7 @@ func TestScriptLifecycleCallbacks(t *testing.T) {
 	startMarker := filepath.Join(dir, "onstart")
 	exitMarker := filepath.Join(dir, "onexit")
 	router := echo.New()
-	log := system.NewLogger()
+	log := posix.NewLogger()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -607,7 +607,7 @@ func scriptTestFileExists(path string) bool {
 func TestScriptReadinessFunc(t *testing.T) {
 	startC := make(chan string, 8)
 	router := echo.New()
-	log := system.NewLogger()
+	log := posix.NewLogger()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 

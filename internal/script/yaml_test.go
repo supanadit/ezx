@@ -36,7 +36,7 @@ func TestYamlBuild(t *testing.T) {
 		"  listen: 0.0.0.0:8008",
 		"postgresql:",
 		"  parameters:",
-		`    hot_standby: "on"`,  // "on" is a YAML bool-ish word, must be quoted
+		`    hot_standby: "on"`, // "on" is a YAML bool-ish word, must be quoted
 		"    port: 5432",
 		`    archive_mode: "off"`,
 		"    flag: true",

@@ -1,4 +1,4 @@
-package logrotate
+package posix
 
 import (
 	"os"
@@ -13,8 +13,8 @@ import (
 // Defaults for LogRotateConfig when the group and per-file values are unset.
 // They mirror the stream rotator's defaults so the two features stay symmetric.
 const (
-	defaultMaxBytes   = 10 << 20 // 10 MiB
-	defaultMaxBackups = 3
+	rotateDefaultMaxBytes   = 10 << 20 // 10 MiB
+	rotateDefaultMaxBackups = 3
 )
 
 // matchedFile pairs a matched log file with the include entry that selected it,
@@ -144,7 +144,7 @@ func effectiveMaxBytes(cfg domain.LogRotateConfig, e domain.LogRotateFile) int64
 	if cfg.MaxBytes > 0 {
 		return cfg.MaxBytes
 	}
-	return defaultMaxBytes
+	return rotateDefaultMaxBytes
 }
 
 // effectiveMaxBackups resolves the backup count (<0 = unlimited).
@@ -155,7 +155,7 @@ func effectiveMaxBackups(cfg domain.LogRotateConfig, e domain.LogRotateFile) int
 	if cfg.MaxBackups != 0 {
 		return cfg.MaxBackups
 	}
-	return defaultMaxBackups
+	return rotateDefaultMaxBackups
 }
 
 // effectiveSignal resolves the reopen signal for a matched file.

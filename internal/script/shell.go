@@ -13,7 +13,7 @@ func NewShellModule() *ShellModule {
 
 // Quote single-quote-escapes a value for safe inclusion in a shell command. It
 // wraps the value in single quotes and escapes any embedded single quote as
-// '\'' (the standard transform). Returns the quoted string.
+// '\” (the standard transform). Returns the quoted string.
 func (m *ShellModule) Quote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }

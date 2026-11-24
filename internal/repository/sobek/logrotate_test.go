@@ -8,7 +8,7 @@ import (
 	"github.com/labstack/echo/v4"
 
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/internal/repository/system"
+	"github.com/supanadit/ezx/internal/repository/posix"
 	"github.com/supanadit/ezx/orchestrator"
 	"github.com/supanadit/ezx/process"
 	"github.com/supanadit/ezx/runtime"
@@ -19,14 +19,14 @@ import (
 // and the per-file overrides.
 func TestChainBindingLogRotate(t *testing.T) {
 	router := echo.New()
-	log := system.NewLogger()
+	log := posix.NewLogger()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
 	var captured domain.ProcessNode
 	factory := func(node domain.ProcessNode) process.ProcessRepository {
 		captured = node
-		return system.NewProcessRepository(node, nil)
+		return posix.NewProcessRepository(node, nil)
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
 	reg := runtime.NewRegistry()
@@ -85,12 +85,12 @@ func TestChainBindingLogRotate(t *testing.T) {
 // surfaced to the script.
 func TestChainBindingLogRotateInvalid(t *testing.T) {
 	router := echo.New()
-	log := system.NewLogger()
+	log := posix.NewLogger()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
 	factory := func(node domain.ProcessNode) process.ProcessRepository {
-		return system.NewProcessRepository(node, nil)
+		return posix.NewProcessRepository(node, nil)
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
 	reg := runtime.NewRegistry()

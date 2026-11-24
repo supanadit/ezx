@@ -4,7 +4,7 @@
 // renames it and sends the configured reopen signal to the process. It
 // implements the rotator.Rotator Port; the orchestrator starts one session per
 // node for the node's supervised lifetime.
-package logrotate
+package posix
 
 import (
 	"context"
@@ -33,7 +33,7 @@ type Rotator struct {
 }
 
 // New returns a Rotator that logs through log.
-func New(log logger.Logger) *Rotator {
+func NewRotator(log logger.Logger) *Rotator {
 	return &Rotator{log: log}
 }
 

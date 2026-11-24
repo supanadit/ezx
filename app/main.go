@@ -16,9 +16,8 @@ import (
 
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/health"
-	"github.com/supanadit/ezx/internal/repository/logrotate"
+	"github.com/supanadit/ezx/internal/repository/posix"
 	jsengine "github.com/supanadit/ezx/internal/repository/sobek"
-	"github.com/supanadit/ezx/internal/repository/system"
 	"github.com/supanadit/ezx/internal/rest"
 	"github.com/supanadit/ezx/internal/script"
 	"github.com/supanadit/ezx/internal/terminal"
@@ -42,7 +41,7 @@ func main() {
 	// The process-wide reaper (PID 1 init role): installs the subreaper and
 	// reaps zombies. Started immediately (before fx's OnStart runs the CLI) so
 	// spawned processes never hang waiting on an unstarted reaper.
-	reaper := system.NewReaper(func(format string, args ...any) {
+	reaper := posix.NewReaper(func(format string, args ...any) {
 		fmt.Fprintf(os.Stderr, "[reaper] "+format+"\n", args...)
 	})
 	if err := reaper.Start(reaperCtx()); err != nil {
@@ -59,9 +58,9 @@ func main() {
 		// signal.NotifyContext's unexported *signal.signalCtx instead.
 		fx.Provide(func() context.Context { return ctx }),
 		fx.Provide(
-			fx.Annotate(system.NewLogger, fx.As(new(logger.Logger))),
-			system.NewAdapter,
-			func() *system.Reaper { return reaper },
+			fx.Annotate(posix.NewLogger, fx.As(new(logger.Logger))),
+			posix.NewAdapter,
+			func() *posix.Reaper { return reaper },
 			func() *echo.Echo { return echo.New() },
 			fx.Annotate(health.NewService, fx.As(new(orchestrator.HealthService)), fx.As(new(rest.HealthService))),
 			provideProcessFactory,
@@ -178,30 +177,30 @@ func registerRootCmd(rootCmd *cobra.Command, lc fx.Lifecycle) {
 
 // provideProcessFactory provides the per-node process factory used by the
 // orchestrator.
-func provideProcessFactory(reaper *system.Reaper) orchestrator.ProcessFactory {
+func provideProcessFactory(reaper *posix.Reaper) orchestrator.ProcessFactory {
 	return func(node domain.ProcessNode) process.ProcessRepository {
-		return system.NewProcessRepository(node, reaper)
+		return posix.NewProcessRepository(node, reaper)
 	}
 }
 
 // provideScriptFactory provides the same per-node process factory typed for
 // the script delivery, whose ProcessFactory is a distinct named type.
-func provideScriptFactory(reaper *system.Reaper) script.ProcessFactory {
+func provideScriptFactory(reaper *posix.Reaper) script.ProcessFactory {
 	return func(node domain.ProcessNode) process.ProcessRepository {
-		return system.NewProcessRepository(node, reaper)
+		return posix.NewProcessRepository(node, reaper)
 	}
 }
 
 // provideRotatorFactory provides the per-node app-owned log rotator used by the
 // orchestrator for nodes that set logRotate.
 func provideRotatorFactory(log logger.Logger) rotator.Factory {
-	return func() rotator.Rotator { return logrotate.New(log) }
+	return func() rotator.Rotator { return posix.NewRotator(log) }
 }
 
 // provideOrchestratorDeps satisfies the supervisor's driven-side ports with the
 // single OS adapter. Every port is the same concrete adapter, wired here (the
 // composition root) as the only place that knows the concrete type.
-func provideOrchestratorDeps(a *system.Adapter) orchestrator.Deps {
+func provideOrchestratorDeps(a *posix.Adapter) orchestrator.Deps {
 	return orchestrator.Deps{
 		Files:   a,
 		Args:    a,
@@ -227,7 +226,7 @@ func registerHostModules(
 	factory script.ProcessFactory,
 	orch *orchestrator.Service,
 	ready orchestrator.HealthService,
-	adapter *system.Adapter,
+	adapter *posix.Adapter,
 	e *echo.Echo,
 	reg *runtime.Registry,
 ) {

@@ -57,13 +57,13 @@ func (m *NetModule) HTTP(opts httpOpts) (map[string]any, error) {
 		return nil, fmt.Errorf("net.http requires url")
 	}
 	ro := repository.HTTPOptions{
-		URL:         opts.URL,
-		Method:      opts.Method,
-		Headers:     opts.Headers,
-		Query:       opts.Query,
-		Body:        opts.Body,
-		JSON:        opts.JSON,
-		Timeout:     time.Duration(opts.Timeout),
+		URL:          opts.URL,
+		Method:       opts.Method,
+		Headers:      opts.Headers,
+		Query:        opts.Query,
+		Body:         opts.Body,
+		JSON:         opts.JSON,
+		Timeout:      time.Duration(opts.Timeout),
 		ExpectStatus: opts.ExpectStatus,
 	}
 	if opts.Timeout <= 0 {

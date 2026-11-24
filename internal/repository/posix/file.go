@@ -1,4 +1,4 @@
-package system
+package posix
 
 import (
 	"bytes"
@@ -713,7 +713,6 @@ func opCopy(op domain.FileOperation, target string, src envSource) error {
 	}
 	return os.WriteFile(target, buf.Bytes(), 0o644)
 }
-
 
 // fileEditor implements domain.FileEditor by delegating to the same operations
 // used by the declarative Operations path. It wraps a target file path.

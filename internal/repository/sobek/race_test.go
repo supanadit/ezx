@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/internal/repository/system"
+	"github.com/supanadit/ezx/internal/repository/posix"
 	"github.com/supanadit/ezx/internal/script"
 	"github.com/supanadit/ezx/orchestrator"
 	"github.com/supanadit/ezx/process"
@@ -24,9 +24,9 @@ import (
 func TestParallelNodeCallbacksAreSerialized(t *testing.T) {
 	const nodes = 8
 
-	log := system.NewLogger()
+	log := posix.NewLogger()
 	factory := func(node domain.ProcessNode) process.ProcessRepository {
-		return system.NewProcessRepository(node, nil)
+		return posix.NewProcessRepository(node, nil)
 	}
 	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
 

@@ -5,6 +5,7 @@ import (
 
 	"github.com/supanadit/ezx/internal/repository"
 )
+
 // FSModule exposes ezx.fs: filesystem helpers for scripts. It enables the
 // container-entrypoint patterns the official docker entrypoints rely on —
 // first-run detection (PG_VERSION exists), directory permission setup
