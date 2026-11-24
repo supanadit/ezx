@@ -31,7 +31,10 @@ API, then run it:
 ezx bootstrap examples/bootstrap/demo.js
 ```
 
-`ezx` loads the script against its Go-hosted JS engine (`goja`), and the script
+`ezx` loads the script against its Go-hosted JS engine ([sobek](https://github.com/grafana/sobek),
+the maintained goja fork that powers k6). Entrypoints can be plain JavaScript
+(`.js`) or TypeScript (`.ts`/`.tsx`/`.mts`/`.cts`); TypeScript is transpiled by
+esbuild before execution — types are stripped, not checked. The script
 declaratively describes everything: which files to provision, how to build CLI
 arguments from env, which processes to spawn, how they depend on each other,
 and how to supervise them.
@@ -323,6 +326,9 @@ go build -o ezx ./app
 
 # Demo script — read env, provision files, run a tiny process chain
 ./ezx bootstrap examples/bootstrap/demo.js
+
+# Same idea in TypeScript — types are stripped before execution
+./ezx bootstrap examples/bootstrap/demo.ts
 
 # Config builder demo — renders postgresql.conf, pg_hba.conf, pgbackrest.conf, INI
 ./ezx bootstrap examples/bootstrap/config-builder.js

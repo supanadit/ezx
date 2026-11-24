@@ -1,7 +1,7 @@
-// Package goja implements the runtime.Engine Port on top of goja. It runs
+// Package sobek implements the runtime.Engine Port on top of sobek. It runs
 // user-supplied CommonJS JavaScript against host modules registered in the
 // runtime.Registry (e.g. require("ezx")). This is the only place in the
-// project that imports goja; swapping scripting languages means writing a
+// project that imports sobek; swapping scripting languages means writing a
 // sibling package and one wiring line in app/main.go.
 package js
 
@@ -10,15 +10,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
-	"github.com/dop251/goja"
-	"github.com/dop251/goja_nodejs/require"
+	esbuild "github.com/evanw/esbuild/pkg/api"
+	"github.com/grafana/sobek"
+	"github.com/ohayocorp/sobek_nodejs/require"
 
 	"github.com/supanadit/ezx/runtime"
 )
 
-// Engine implements the runtime.Engine Port using goja. It binds host modules
+// Engine implements the runtime.Engine Port using sobek. It binds host modules
 // from the registry into each fresh JS runtime and exposes callback support
 // to them via runtime.Binder.
 type Engine struct {
@@ -33,11 +35,15 @@ func NewEngine(registry *runtime.Registry) *Engine {
 // RunFile loads and executes the JavaScript file at path. The file is
 // compiled with its absolute path as the program name so relative
 // require("./x.js") calls from the entry script resolve against its directory
-// (goja_nodejs/require requires the initial script name to be absolute).
+// (sobek_nodejs/require requires the initial script name to be absolute).
 func (e *Engine) RunFile(ctx context.Context, path string) error {
 	src, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("read script %q: %w", path, err)
+	}
+	src, err = transpile(path, src)
+	if err != nil {
+		return err
 	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -46,8 +52,34 @@ func (e *Engine) RunFile(ctx context.Context, path string) error {
 	return e.runSource(ctx, abs, string(src))
 }
 
+// transpile strips TypeScript syntax from .ts/.tsx entrypoints so scripts can
+// be authored in either language. Plain JS passes through untouched. esbuild
+// strips types without type-checking; type errors are not reported here.
+func transpile(path string, src []byte) ([]byte, error) {
+	var loader esbuild.Loader
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".ts", ".mts", ".cts":
+		loader = esbuild.LoaderTS
+	case ".tsx":
+		loader = esbuild.LoaderTSX
+	default:
+		return src, nil
+	}
+	out := esbuild.Transform(string(src), esbuild.TransformOptions{
+		Loader:     loader,
+		Target:     esbuild.ES2022,
+		Sourcefile: path,
+		Sourcemap:  esbuild.SourceMapInline,
+	})
+	if len(out.Errors) > 0 {
+		return nil, fmt.Errorf("transpile %q: %s", path,
+			strings.Join(esbuild.FormatMessages(out.Errors, esbuild.FormatMessagesOptions{}), "; "))
+	}
+	return out.Code, nil
+}
+
 // RunString loads and executes JavaScript source from a string. Imports of
-// registered host modules resolve via the goja_nodejs require registry. The
+// registered host modules resolve via the sobek_nodejs require registry. The
 // source name is empty, so relative require() from a RunString entry resolves
 // against the current directory; use RunFile for multi-file scripts.
 func (e *Engine) RunString(ctx context.Context, source string) error {
@@ -59,7 +91,7 @@ func (e *Engine) RunString(ctx context.Context, source string) error {
 // that VM, so all callback paths (lifecycle callbacks, scheduler ticks, HTTP
 // routes, streaming handlers) serialize through one gate.
 type vmBinder struct {
-	vm   *goja.Runtime
+	vm   *sobek.Runtime
 	gate *vmGate
 }
 
@@ -70,7 +102,7 @@ func (b vmBinder) Invoker() runtime.Invoker { return b.gate }
 // through it around blocking calls so callbacks can be admitted safely.
 func (b vmBinder) Gate() runtime.Gate { return b.gate }
 
-// vmGate is the goja adapter's runtime.Gate. It is the single point that
+// vmGate is the sobek adapter's runtime.Gate. It is the single point that
 // decides whether a callback may enter the VM right now:
 //
 //   - parked: the script goroutine is suspended inside a blocking host call
@@ -86,7 +118,7 @@ func (b vmBinder) Gate() runtime.Gate { return b.gate }
 // deliveries (process.run's streaming lines) use TryCall so they degrade to a
 // skip instead of blocking a callback that is already inside the VM.
 type vmGate struct {
-	vm *goja.Runtime
+	vm *sobek.Runtime
 
 	// gateCh is closed while the script is parked (callbacks admitted).
 	gateCh chan struct{}
@@ -100,7 +132,7 @@ type vmGate struct {
 }
 
 // newVMGate returns a gate for the given VM, starting in the running state.
-func newVMGate(vm *goja.Runtime) *vmGate {
+func newVMGate(vm *sobek.Runtime) *vmGate {
 	g := &vmGate{
 		vm:     vm,
 		gateCh: make(chan struct{}),
@@ -240,50 +272,50 @@ func (g *vmGate) isParked() bool {
 	return parked
 }
 
-// invoke calls fn — a callable goja value delivered by reflection binding.
-// For an `any` parameter goja delivers a native wrapper of type
-// func(goja.FunctionCall) goja.Value; direct goja.Callable / goja.Value
+// invoke calls fn — a callable sobek value delivered by reflection binding.
+// For an `any` parameter sobek delivers a native wrapper of type
+// func(sobek.FunctionCall) sobek.Value; direct sobek.Callable / sobek.Value
 // shapes are accepted too. Args are converted from Go values and the result
 // is exported to a plain Go value.
-func invoke(vm *goja.Runtime, fn any, args ...any) (any, error) {
-	var callable goja.Callable
+func invoke(vm *sobek.Runtime, fn any, args ...any) (any, error) {
+	var callable sobek.Callable
 	switch v := fn.(type) {
-	case goja.Callable:
+	case sobek.Callable:
 		callable = v
-	case goja.Value:
-		f, ok := goja.AssertFunction(v)
+	case sobek.Value:
+		f, ok := sobek.AssertFunction(v)
 		if !ok {
 			return nil, fmt.Errorf("handler is not a callable script function")
 		}
 		callable = f
-	case func(goja.FunctionCall) goja.Value:
-		wrapped := func(this goja.Value, callArgs ...goja.Value) (goja.Value, error) {
-			return v(goja.FunctionCall{This: this, Arguments: callArgs}), nil
+	case func(sobek.FunctionCall) sobek.Value:
+		wrapped := func(this sobek.Value, callArgs ...sobek.Value) (sobek.Value, error) {
+			return v(sobek.FunctionCall{This: this, Arguments: callArgs}), nil
 		}
 		callable = wrapped
 	default:
 		return nil, fmt.Errorf("handler is not a callable script function")
 	}
-	goArgs := make([]goja.Value, len(args))
+	goArgs := make([]sobek.Value, len(args))
 	for j, a := range args {
 		goArgs[j] = vm.ToValue(a)
 	}
-	res, err := callable(goja.Undefined(), goArgs...)
+	res, err := callable(sobek.Undefined(), goArgs...)
 	if err != nil {
 		return nil, err
 	}
-	if res == nil || goja.IsUndefined(res) || goja.IsNull(res) {
+	if res == nil || sobek.IsUndefined(res) || sobek.IsNull(res) {
 		return nil, nil
 	}
 	return res.Export(), nil
 }
 
-// runSource executes the given source on a fresh goja runtime with the given
+// runSource executes the given source on a fresh sobek runtime with the given
 // program name, registering the host modules and wiring context cancellation.
 // The VM starts in the running state: callbacks are admitted only while the
 // script parks inside a blocking host call (see runtime.Gate).
 func (e *Engine) runSource(ctx context.Context, name, source string) error {
-	vm := goja.New()
+	vm := sobek.New()
 	vm.SetFieldNameMapper(newFieldNameMapper())
 
 	// Set up the require registry so require("ezx/...") resolves to the
@@ -295,7 +327,7 @@ func (e *Engine) runSource(ctx context.Context, name, source string) error {
 	for name, loader := range e.registry.Modules() {
 		n := name
 		l := loader
-		registry.RegisterNativeModule(n, func(rt *goja.Runtime, mod *goja.Object) {
+		registry.RegisterNativeModule(n, func(rt *sobek.Runtime, mod *sobek.Object) {
 			mod.Set("exports", l(binder))
 		})
 	}
@@ -304,7 +336,7 @@ func (e *Engine) runSource(ctx context.Context, name, source string) error {
 	// caller's context cancellation, which interrupts a runaway script).
 	//
 	// The interrupt is withheld while the script is parked in a blocking host
-	// call. goja's Interrupt is not park-aware: firing it at a parked script
+	// call. sobek's Interrupt is not park-aware: firing it at a parked script
 	// unwinds that host call, and for chain.run — the main parking window — that
 	// meant aborting a chain that was already draining, so a clean SIGTERM
 	// shutdown surfaced as "run script: context cancelled" and ezx exited 1
@@ -325,7 +357,7 @@ func (e *Engine) runSource(ctx context.Context, name, source string) error {
 	}()
 	defer close(done)
 
-	prg, err := goja.Compile(name, source, false)
+	prg, err := sobek.Compile(name, source, false)
 	if err != nil {
 		return fmt.Errorf("compile script: %w", err)
 	}

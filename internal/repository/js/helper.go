@@ -1,6 +1,6 @@
 // helper.go — technology-specific helper for the js adapter (R4 subfolder
 // scope, R5-exempt: not a port implementation). It maps Go struct fields to
-// script-visible names for the goja runtime; only runtime.go consumes it.
+// script-visible names for the sobek runtime; only runtime.go consumes it.
 package js
 
 import (
@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/dop251/goja"
+	"github.com/grafana/sobek"
 )
 
 // tagMapper maps struct fields to JS names. It prefers an explicit `goja:"..."`
@@ -50,6 +50,6 @@ func lowerName(s string) string {
 }
 
 // newFieldNameMapper returns the field-name mapper used for host modules.
-func newFieldNameMapper() goja.FieldNameMapper {
+func newFieldNameMapper() sobek.FieldNameMapper {
 	return tagMapper{}
 }

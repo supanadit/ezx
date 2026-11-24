@@ -101,7 +101,7 @@ type everyOpts struct {
 // Every registers a JS callback to run on each cron tick. It returns the
 // SchedulerConfig to assign to a node's scheduler field. expr is a 5-field cron
 // expression. The callback is invoked from the orchestrator's scheduled-tick
-// path while the script is blocked in chain.run — goja is single-threaded, so
+// path while the script is blocked in chain.run — sobek is single-threaded, so
 // the callback must only fire while the script is idle. Keep it short and
 // non-blocking. This replaces the curl→HTTP→handler hack.
 func (m *SchedulerModule) Every(expr string, fn any, opts ...everyOpts) (*domain.SchedulerConfig, error) {

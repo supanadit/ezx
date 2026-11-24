@@ -212,7 +212,7 @@ type coordinator struct {
 // again), and the callback is skipped rather than raced. A chain without a gate
 // runs the callback unconditionally.
 //
-// A JS callback that throws crosses the goja boundary as a panic, and ezx has no
+// A JS callback that throws crosses the sobek boundary as a panic, and ezx has no
 // other recover on a node goroutine. runCallback recovers it and returns an
 // error instead, so a broken init callback fails its node (or is logged) rather
 // than crashing the whole entrypoint while the node still reports code=0.

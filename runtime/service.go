@@ -13,7 +13,7 @@ import (
 )
 
 // ErrNotParked is returned by Gate.Call when a callback is attempted while the
-// script is executing: a single-threaded engine (goja) must never be entered
+// script is executing: a single-threaded engine (sobek) must never be entered
 // from two goroutines, so the engine refuses the call instead of racing a live
 // VM frame. Callers see it as a script-callback failure, not a crash.
 var ErrNotParked = errors.New("script callback attempted while the script is running")
@@ -29,7 +29,7 @@ type Engine interface {
 
 // Invoker calls back into a script-provided function value (e.g. a JS arrow
 // function registered via ezx.api.post). The value arrives as whatever the
-// binding layer delivered (goja.Callable for goja); each adapter's Invoker
+// binding layer delivered (sobek.Callable for sobek); each adapter's Invoker
 // knows how to call its own values. Delivery code only ever holds `any`.
 type Invoker interface {
 	// Call invokes fn with args and returns a plain Go result suitable for
@@ -41,7 +41,7 @@ type Invoker interface {
 
 // TryInvoker is the optional non-blocking form of Invoker, implemented by
 // engines that can refuse an entry instead of waiting for it. Engines exposing
-// it (the goja adapter does) guarantee that a call which cannot enter the VM
+// it (the sobek adapter does) guarantee that a call which cannot enter the VM
 // returns a non-nil error promptly instead of blocking, which lets callers
 // degrade to skipping a best-effort delivery.
 type TryInvoker interface {
@@ -68,7 +68,7 @@ type Binder interface {
 // single-threaded scripting engine safe when callbacks are invoked from host
 // goroutines (node lifecycle callbacks, scheduler ticks, HTTP route handlers).
 //
-// The script goroutine and the callback goroutines both need the VM, and goja
+// The script goroutine and the callback goroutines both need the VM, and sobek
 // explicitly allows one goroutine at a time. The rule the gate enforces is
 // that callbacks may enter the VM only while the script is parked inside a
 // blocking host call — and then only one callback at a time:
