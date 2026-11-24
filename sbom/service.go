@@ -1,4 +1,4 @@
-// Package bom is a service for bill of material
+// Package sbom is a service for bill of material
 package sbom
 
 import (

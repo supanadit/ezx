@@ -2,7 +2,7 @@
 // script against host modules exposed under require("ezx/..."). It owns the
 // language-neutral Ports consumed by delivery (internal/script,
 // internal/terminal) and implemented by technology adapters
-// (internal/repository/js today, lua or others tomorrow). Swapping the
+// (internal/repository/sobek today, lua or others tomorrow). Swapping the
 // scripting language is a one-line change in the composition root.
 package runtime
 

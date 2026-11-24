@@ -3,7 +3,7 @@
 // runtime.Registry (e.g. require("ezx")). This is the only place in the
 // project that imports sobek; swapping scripting languages means writing a
 // sibling package and one wiring line in app/main.go.
-package js
+package sobek
 
 import (
 	"context"

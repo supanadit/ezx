@@ -16,7 +16,7 @@ import (
 
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/health"
-	jsengine "github.com/supanadit/ezx/internal/repository/js"
+	jsengine "github.com/supanadit/ezx/internal/repository/sobek"
 	"github.com/supanadit/ezx/internal/repository/logrotate"
 	"github.com/supanadit/ezx/internal/repository/system"
 	"github.com/supanadit/ezx/internal/rest"
