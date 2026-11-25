@@ -16,8 +16,10 @@ import (
 
 	"github.com/supanadit/ezx/archive"
 	"github.com/supanadit/ezx/chain"
+	"github.com/supanadit/ezx/config"
 	"github.com/supanadit/ezx/crypto"
 	"github.com/supanadit/ezx/domain"
+	"github.com/supanadit/ezx/editor"
 	"github.com/supanadit/ezx/env"
 	"github.com/supanadit/ezx/filesystem"
 	"github.com/supanadit/ezx/health"
@@ -193,7 +195,7 @@ func provideProcessFactory(reaper *posix.Reaper) orchestrator.ProcessFactory {
 
 // provideScriptFactory provides the same per-node process factory typed for
 // the script delivery, whose ProcessFactory is a distinct named type.
-func provideScriptFactory(reaper *posix.Reaper) script.ProcessFactory {
+func provideScriptFactory(reaper *posix.Reaper) func(domain.ProcessNode) script.ProcessHandle {
 	return func(node domain.ProcessNode) script.ProcessHandle {
 		return posix.NewProcessRepository(node, reaper)
 	}
@@ -233,7 +235,7 @@ func wireLogRotator(s *orchestrator.Service, f orchestrator.RotatorFactory) {
 func registerHostModules(
 	ctx context.Context,
 	log logging.Logger,
-	factory script.ProcessFactory,
+	factory func(domain.ProcessNode) script.ProcessHandle,
 	orch *orchestrator.Service,
 	ready orchestrator.HealthService,
 	adapter *posix.Adapter,
@@ -250,10 +252,11 @@ func registerHostModules(
 			Net:          ezxnet.NewService(ctx),
 			Archive:      archive.NewService(),
 			Filesystem:   filesystem.NewService(),
+			Config:       config.NewService(),
 			Log:          log,
 			Proc:         factory,
-			Execer:       adapter,
-			Editors:      adapter,
+			Execer:       adapter.Exec,
+			Editors:      editor.NewService(adapter),
 			Probes:       adapter,
 			Chain:        orch,
 			ChainService: chain.NewService(),

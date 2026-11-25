@@ -26,6 +26,8 @@ import (
 	"github.com/supanadit/ezx/internal/script"
 	"github.com/supanadit/ezx/net"
 	"github.com/supanadit/ezx/orchestrator"
+	"github.com/supanadit/ezx/pkg/config"
+	"github.com/supanadit/ezx/pkg/editor"
 	"github.com/supanadit/ezx/pkg/logging"
 	"github.com/supanadit/ezx/pkg/scriptengine"
 	"github.com/supanadit/ezx/route"
@@ -55,10 +57,11 @@ func registerTestHostModule(d testHostDeps) {
 			Net:          net.NewService(ctx),
 			Archive:      archive.NewService(),
 			Filesystem:   filesystem.NewService(),
+			Config:       testConfig{},
 			Log:          log,
 			Proc:         func(n domain.ProcessNode) script.ProcessHandle { return factory(n) },
-			Execer:       adapter,
-			Editors:      adapter,
+			Execer:       adapter.Exec,
+			Editors:      testEditors{adapter},
 			Probes:       adapter,
 			Chain:        orch,
 			ChainService: chain.NewService(),
@@ -67,6 +70,24 @@ func registerTestHostModule(d testHostDeps) {
 			Gate:         b.Gate(),
 		})
 	})
+}
+
+// testConfig adapts pkg/config to the script config port.
+type testConfig struct{}
+
+func (testConfig) Build(spec map[string]any) (string, error) { return config.Build(spec) }
+func (testConfig) Builder(o config.Options) *config.Builder {
+	return config.NewBuilder().WithOptions(o)
+}
+func (testConfig) Yaml(obj map[string]any, indent int) (string, error) {
+	return config.MarshalYAML(obj, indent)
+}
+
+// testEditors adapts the OS adapter to the script editor port.
+type testEditors struct{ a *posix.Adapter }
+
+func (e testEditors) Open(path string, opts ...editor.Options) *editor.Editor {
+	return editor.New(e.a.OpenFileEditor(path), opts...)
 }
 
 // buildTestEngine wires an Engine with the env + editor host modules and a
@@ -981,25 +1002,6 @@ func testOrchestratorDeps() orchestrator.Deps {
 	return orchestrator.Deps{Files: a, Args: a, Exec: a, Probes: a, Signals: a, Cron: a, Chain: chain.NewService()}
 }
 
-func TestLowerName(t *testing.T) {
-	cases := []struct{ in, want string }{
-		{"TCP", "tcp"},   // all-caps name → fully lowercased
-		{"HTTP", "http"}, // all-caps name → fully lowercased
-		{"PID", "pid"},   // all-caps name → fully lowercased
-		{"FS", "fs"},     // all-caps name → fully lowercased
-		{"Exec", "exec"},
-		{"Process", "process"},
-		{"BinaryPath", "binaryPath"},
-		{"TCPHost", "tCPHost"},           // acronym-boundary behavior preserved
-		{"HTTPResponse", "hTTPResponse"}, // acronym-boundary behavior preserved
-	}
-	for _, c := range cases {
-		if got := lowerName(c.in); got != c.want {
-			t.Errorf("lowerName(%q) = %q, want %q", c.in, got, c.want)
-		}
-	}
-}
-
 // runRealChainBinding runs a JS chain.run against a real orchestrator backed by
 // real posix.ProcessRepository handles (so file-backed logs actually write to
 // disk), returning any error surfaced to the script.
@@ -1338,6 +1340,7 @@ func TestParallelNodeCallbacksAreSerialized(t *testing.T) {
 			Net:          net.NewService(context.Background()),
 			Archive:      archive.NewService(),
 			Filesystem:   filesystem.NewService(),
+			Config:       testConfig{},
 			Log:          log,
 			Proc:         func(n domain.ProcessNode) script.ProcessHandle { return factory(n) },
 			Chain:        orch,

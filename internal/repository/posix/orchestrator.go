@@ -7,6 +7,7 @@ import (
 
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/pkg/cron"
+	edit "github.com/supanadit/ezx/pkg/editor"
 )
 
 // Adapter bundles the driven-side OS operations the supervisor and the
@@ -61,20 +62,4 @@ func (a *Adapter) Parse(expr string) (func(after time.Time) time.Time, error) {
 }
 
 // OpenFileEditor opens a file-editor handle for the script delivery layer.
-func (a *Adapter) OpenFileEditor(path string) interface {
-	Path() string
-	Read() (string, error)
-	ReadLines() ([]string, error)
-	WriteLines(lines []string) error
-	Replace(content string) error
-	Append(content string) error
-	Remove(pattern string) error
-	Ensure(line string) error
-	Upsert(pattern, value string) error
-	InsertBefore(pattern, content string) error
-	InsertAfter(pattern, content string) error
-	ReplaceBlock(startPattern, endPattern, value string) error
-	SetBlock(startPattern, endPattern, marker, value string) error
-} {
-	return OpenFileEditor(path)
-}
+func (a *Adapter) OpenFileEditor(path string) edit.File { return OpenFileEditor(path) }

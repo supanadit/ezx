@@ -12,17 +12,15 @@ import (
 	"github.com/supanadit/ezx/domain"
 )
 
-// maxCaptureBytes caps how much output a single stream buffers when routed to
-// LogDestCapture. Beyond this the buffer is truncated with a marker.
-const maxCaptureBytes = 1 << 20 // 1 MiB
+// maxCaptureBytes caps one captured stream; beyond it the buffer is truncated
+// and captureMarker appended.
+const (
+	maxCaptureBytes = 1 << 20 // 1 MiB
+	captureMarker   = "\n[ezx: output truncated at 1MiB]\n"
+)
 
-// captureMarker is appended when a capture buffer hits its cap.
-const captureMarker = "\n[ezx: output truncated at 1MiB]\n"
-
-// ProcessRepository implements the process.ProcessRepository Port for the local
-// OS. It is constructed per ProcessNode and is the handle to that process once
-// started. It does not perform any tree-walk or lifecycle orchestration — that
-// is the orchestrator's responsibility.
+// ProcessRepository is the local-OS process.ProcessRepository Port: a per-node
+// handle to one process. Tree-walk and lifecycle orchestration live elsewhere.
 type ProcessRepository struct {
 	node   domain.ProcessNode
 	cmd    *exec.Cmd
@@ -31,20 +29,16 @@ type ProcessRepository struct {
 	reaper *Reaper
 	code   int
 
-	// doneMu protects doneClosed to ensure done is closed exactly once.
-	// Used by closeDoneOnce() which may be called from Kill() for
-	// callback-only nodes.
+	// doneMu guards doneClosed (closed exactly once by closeDoneOnce).
 	doneMu     sync.Mutex
 	doneClosed bool
 
-	// stdoutBuf/stderrBuf buffer output when the node is started with
-	// LogDestCapture for the corresponding stream.
+	// stdoutBuf/stderrBuf buffer output under LogDestCapture.
 	stdoutBuf bytes.Buffer
 	stderrBuf bytes.Buffer
 
-	// fileWriters holds the shared rotating file writers opened for this
-	// process, keyed by path. stdout+stderr routing to the same path share one
-	// writer so interleaving stays coherent and rotation happens once (D7).
+	// fileWriters holds the rotating writers keyed by path; streams sharing a
+	// path share one writer so interleaving stays coherent (D7).
 	fileWriters map[string]io.WriteCloser
 	fileMu      sync.Mutex
 }
@@ -70,9 +64,8 @@ func (s *ProcessRepository) Start(ctx context.Context, env []string, lc domain.L
 	}
 	s.start = true
 
-	// A callback-only node (empty BinaryPath) has no process to spawn.
-	// For oneshot nodes, mark it done immediately so the oneshot completes.
-	// For regular nodes, leave Done() open so the node blocks forever (keepalive).
+	// A callback-only node has no process: oneshot marks it done at once, a
+	// regular node stays blocked (keepalive).
 	if s.node.Process.BinaryPath == "" {
 		if s.node.Oneshot {
 			close(s.done)
@@ -85,24 +78,14 @@ func (s *ProcessRepository) Start(ctx context.Context, env []string, lc domain.L
 		return err
 	}
 
-	// Deliberately NOT exec.CommandContext: CommandContext arms a watcher that
-	// SIGKILLs the child the moment ctx is done, which is exactly the wrong
-	// behaviour for a supervisor. Draining is explicit and cooperative
-	// (drain: shutdown signal -> timeout -> force-kill), so a cancel-triggered
-	// SIGKILL both destroys graceful shutdown (the app never sees SIGTERM) and
-	// silently defeats every caller-supplied timeout (the kill lands before the
-	// caller can report one). A cancellation watcher would also leak a blocked
-	// goroutine per spawned process, because the shared reaper — not cmd.Wait —
-	// is the waiter on this PID, so the watcher's unbuffered result channel is
-	// never drained. ctx remains a parameter because the Port contract carries
-	// it and future adapters may use it.
+	// Deliberately NOT exec.CommandContext: its watcher SIGKILLs the child on
+	// ctx done, which destroys cooperative drain (signal -> timeout -> kill),
+	// defeats caller timeouts, and leaks a goroutine because the shared reaper,
+	// not cmd.Wait, is the waiter. ctx stays for the Port contract.
 	_ = ctx
 	cmd := exec.Command(s.node.Process.BinaryPath, s.node.Process.Arguments...)
-	// An empty (or nil) process environment means "inherit the parent's
-	// environment" — matching Go's exec.Cmd semantics (cmd.Env == nil inherits).
-	// Without this, script calls like process.spawn(...).start([]) would spawn a
-	// child with no PATH, so shell commands (initdb, pg_ctl, psql) fail with
-	// "command not found".
+	// An empty environment inherits the parent's (exec.Cmd semantics); without
+	// this, start([]) spawns a child with no PATH.
 	if len(procEnv) == 0 {
 		cmd.Env = nil
 	} else {
@@ -120,38 +103,15 @@ func (s *ProcessRepository) Start(ctx context.Context, env []string, lc domain.L
 		return fmt.Errorf("log destination %q requires filePath", domain.LogDestFile)
 	}
 
-	switch lc.Stdout {
-	case domain.LogDestDiscard:
-		cmd.Stdout = nil
-	case domain.LogDestCapture:
-		cmd.Stdout = &cappedWriter{buf: &s.stdoutBuf}
-	case domain.LogDestStderr:
-		cmd.Stdout = os.Stderr
-	case domain.LogDestFile:
-		w, err := s.resolveFileWriter(lc.FilePath, lc.MaxBytes, lc.MaxBackups, lc.Compress)
-		if err != nil {
-			s.closeFileWriters()
-			return err
-		}
-		cmd.Stdout = w
-	default: // LogDestStdout
-		cmd.Stdout = os.Stdout
+	out, err := s.streamWriter(lc, lc.Stdout, &s.stdoutBuf, false)
+	if err != nil {
+		return err
 	}
-	switch lc.Stderr {
-	case domain.LogDestDiscard:
-		cmd.Stderr = nil
-	case domain.LogDestCapture:
-		cmd.Stderr = &cappedWriter{buf: &s.stderrBuf}
-	case domain.LogDestFile:
-		w, err := s.resolveFileWriter(lc.FilePath, lc.MaxBytes, lc.MaxBackups, lc.Compress)
-		if err != nil {
-			s.closeFileWriters()
-			return err
-		}
-		cmd.Stderr = w
-	default: // LogDestStderr
-		cmd.Stderr = os.Stderr
+	errOut, err := s.streamWriter(lc, lc.Stderr, &s.stderrBuf, true)
+	if err != nil {
+		return err
 	}
+	cmd.Stdout, cmd.Stderr = out, errOut
 
 	if err := cmd.Start(); err != nil {
 		s.closeFileWriters()
@@ -160,11 +120,9 @@ func (s *ProcessRepository) Start(ctx context.Context, env []string, lc domain.L
 	}
 	s.cmd = cmd
 
-	// Reap through the shared reaper when available (avoids racing wait4);
-	// otherwise fall back to a local cmd.Wait goroutine. File writers are closed
-	// right before done fires so Wait() returning guarantees they are drained
-	// (no fd leak). The pipe-backed writer means the child never holds the file
-	// fd, so rotation (close/rename/reopen) is safe while the child runs.
+	// Reap through the shared reaper when available (avoids racing wait4), else
+	// a local cmd.Wait. Writers close before done fires so Wait() sees them
+	// drained; the pipe-backed writer keeps the fd out of the child.
 	if s.reaper != nil {
 		ch := s.reaper.Register(cmd.Process.Pid)
 		go func() {
@@ -184,6 +142,30 @@ func (s *ProcessRepository) Start(ctx context.Context, env []string, lc domain.L
 	}
 
 	return nil
+}
+
+// streamWriter resolves one stream's destination: discard (nil), the capture
+// buffer, stdout/stderr, or the shared rotating file writer.
+func (s *ProcessRepository) streamWriter(lc domain.LogConfig, dest domain.LogDest, buf *bytes.Buffer, isStderr bool) (io.Writer, error) {
+	switch dest {
+	case domain.LogDestDiscard:
+		return nil, nil
+	case domain.LogDestCapture:
+		return &cappedWriter{buf: buf}, nil
+	case domain.LogDestFile:
+		w, err := s.resolveFileWriter(lc.FilePath, lc.MaxBytes, lc.MaxBackups, lc.Compress)
+		if err != nil {
+			s.closeFileWriters()
+		}
+		return w, err
+	case domain.LogDestStdout:
+		if isStderr {
+			return os.Stderr, nil
+		}
+		return os.Stdout, nil
+	default:
+		return os.Stderr, nil
+	}
 }
 
 // Wait blocks until the process exits and returns its exit code.

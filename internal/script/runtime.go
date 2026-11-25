@@ -3,6 +3,7 @@ package script
 import (
 	"context"
 
+	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/pkg/logging"
 	"github.com/supanadit/ezx/pkg/scriptengine"
 )
@@ -27,14 +28,16 @@ type Deps struct {
 	Archive ArchiveService
 	// Filesystem performs filesystem work for ezx.fs.
 	Filesystem FilesystemService
+	// Config builds config text and YAML for ezx.config and ezx.yaml.
+	Config ConfigService
 	// Log is the structured logger exposed as ezx.log.
 	Log logging.Logger
 	// Proc spawns per-node process handles for ezx.process.
-	Proc ProcessFactory
+	Proc func(node domain.ProcessNode) ProcessHandle
 	// Execer replaces the process image for ezx.process.exec.
-	Execer ProcessExecer
+	Execer func(p domain.Process, env []string) error
 	// Editors opens file editors for ezx.editor.
-	Editors EditorOpener
+	Editors EditorService
 	// Probes runs readiness/health checks for ezx.probe.
 	Probes ProbeChecker
 	// Chain runs declarative process trees for ezx.chain (may be nil).
@@ -84,7 +87,7 @@ func NewEzxModule(d Deps) *EzxModule {
 		Crypto:    NewCryptoModule(d.Crypto),
 		Route:     NewRouteModule(d.Route),
 		Editor:    NewEditorModule(d.Editors),
-		Process:   NewProcessModule(processModuleDeps{ctx: d.Ctx, factory: d.Proc, execer: d.Execer, inv: d.Callbacks, gate: d.Gate}),
+		Process:   NewProcessModule(processModuleDeps{ctx: d.Ctx, factory: d.Proc, exec: d.Execer, inv: d.Callbacks, gate: d.Gate}),
 		Log:       NewLogModule(d.Log),
 		Chain:     NewChainModule(d.Ctx, d.Chain, d.Gate, d.ChainService),
 		FS:        NewFSModule(d.Filesystem),
@@ -94,8 +97,8 @@ func NewEzxModule(d Deps) *EzxModule {
 		Probe:     NewProbeModule(d.Ctx, d.Probes),
 		Scheduler: NewSchedulerModule(d.Sched, d.Callbacks),
 
-		YAML:   NewYamlModule(),
-		Config: NewConfigModule(),
+		YAML:   NewYamlModule(d.Config),
+		Config: NewConfigModule(d.Config),
 		Shell:  NewShellModule(),
 	}
 }

@@ -1,12 +1,10 @@
-package script
+package editor
 
 import (
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/supanadit/ezx/internal/repository/posix"
 )
 
 // writeFile writes content to dir/name and returns the path.
@@ -33,7 +31,7 @@ func TestEditorPropertyInPlace(t *testing.T) {
 		"",
 	}, "\n"))
 
-	ed := NewEditorModule(posix.NewAdapter()).Open(target)
+	ed := New(diskFile{path: target}, Options{})
 	if err := ed.Property("DocumentRoot", `"/var/www/html"`); err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +39,7 @@ func TestEditorPropertyInPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := ed.Read()
+	got, _ := ed.Read()
 	wantOrder := []string{
 		"ServerRoot \"/usr/local/apache2\"",
 		`DocumentRoot "/var/www/html"`,
@@ -69,11 +67,11 @@ func TestEditorPropertyInPlace(t *testing.T) {
 func TestEditorPropertyAppendsWhenAbsent(t *testing.T) {
 	dir := t.TempDir()
 	target := writeFile(t, dir, "conf", "a 1\n")
-	ed := NewEditorModule(posix.NewAdapter()).Open(target)
+	ed := New(diskFile{path: target}, Options{})
 	if err := ed.Property("b", "2"); err != nil {
 		t.Fatal(err)
 	}
-	if got := ed.Read(); got != "a 1\nb 2\n" {
+	if got, _ := ed.Read(); got != "a 1\nb 2\n" {
 		t.Fatalf("got %q", got)
 	}
 }
@@ -84,7 +82,7 @@ func TestEditorWrapSection(t *testing.T) {
 	dir := t.TempDir()
 	target := writeFile(t, dir, "httpd.conf", "ServerRoot \"/usr/local/apache2\"\n")
 
-	ed := NewEditorModule(posix.NewAdapter()).Open(target)
+	ed := New(diskFile{path: target}, Options{})
 	rewrite, err := ed.Wrap("<IfModule mod_rewrite.c>", "</IfModule>")
 	if err != nil {
 		t.Fatal(err)
@@ -102,7 +100,7 @@ func TestEditorWrapSection(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := ed.Read()
+	got, _ := ed.Read()
 	for _, want := range []string{
 		"<IfModule mod_rewrite.c>",
 		"RewriteEngine on",
@@ -119,8 +117,9 @@ func TestEditorWrapSection(t *testing.T) {
 	// Re-run: idempotent.
 	rewrite2, _ := ed.Wrap("<IfModule mod_rewrite.c>", "</IfModule>")
 	_ = rewrite2.Property("RewriteEngine", "on")
-	if c := strings.Count(ed.Read(), "<IfModule mod_rewrite.c>"); c != 1 {
-		t.Fatalf("wrap duplicated block (%d):\n%s", c, ed.Read())
+	got, _ = ed.Read()
+	if c := strings.Count(got, "<IfModule mod_rewrite.c>"); c != 1 {
+		t.Fatalf("wrap duplicated block (%d):\n%s", c, got)
 	}
 }
 
@@ -130,7 +129,7 @@ func TestEditorSectionMarkers(t *testing.T) {
 	dir := t.TempDir()
 	target := writeFile(t, dir, ".htaccess", "")
 
-	ed := NewEditorModule(posix.NewAdapter()).Open(target)
+	ed := New(diskFile{path: target}, Options{})
 	wp, err := ed.SectionNamed("wordpress", "# BEGIN WordPress", "# END WordPress")
 	if err != nil {
 		t.Fatal(err)
@@ -139,7 +138,7 @@ func TestEditorSectionMarkers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := ed.Read()
+	got, _ := ed.Read()
 	for _, want := range []string{"# BEGIN WordPress", "RewriteEngine On", "# END WordPress"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q in:\n%s", want, got)
@@ -149,7 +148,7 @@ func TestEditorSectionMarkers(t *testing.T) {
 	// Re-run section + raw: body replaced, markers not duplicated.
 	wp2, _ := ed.SectionNamed("wordpress", "# BEGIN WordPress", "# END WordPress")
 	_ = wp2.Raw("<IfModule mod_rewrite.c>\n    RewriteEngine Off\n</IfModule>")
-	final := ed.Read()
+	final, _ := ed.Read()
 	if c := strings.Count(final, "# BEGIN WordPress"); c != 1 {
 		t.Fatalf("section markers duplicated (%d):\n%s", c, final)
 	}
@@ -166,13 +165,13 @@ func TestEditorSectionMarkers(t *testing.T) {
 func TestEditorDefaultSectionMarkers(t *testing.T) {
 	dir := t.TempDir()
 	target := writeFile(t, dir, "conf", "")
-	ed := NewEditorModule(posix.NewAdapter()).Open(target)
+	ed := New(diskFile{path: target}, Options{})
 	s, err := ed.Section("mydb")
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = s.Property("port", "5432")
-	got := ed.Read()
+	got, _ := ed.Read()
 	for _, want := range []string{"# BEGIN mydb", "# END mydb", "port 5432"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q in:\n%s", want, got)
@@ -184,7 +183,7 @@ func TestEditorDefaultSectionMarkers(t *testing.T) {
 func TestEditorSeparatorOption(t *testing.T) {
 	dir := t.TempDir()
 	target := writeFile(t, dir, "postgresql.conf", "listen_addresses = '*'\n")
-	ed := NewEditorModule(posix.NewAdapter()).Open(target, EditorOptions{Separator: " = "})
+	ed := New(diskFile{path: target}, Options{Separator: " = "})
 	if err := ed.Property("port", "5432"); err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +191,7 @@ func TestEditorSeparatorOption(t *testing.T) {
 	if err := ed.Property("listen_addresses", "'*'"); err != nil {
 		t.Fatal(err)
 	}
-	got := ed.Read()
+	got, _ := ed.Read()
 	if !strings.Contains(got, "port = 5432") {
 		t.Fatalf("separator not applied:\n%s", got)
 	}
@@ -205,11 +204,11 @@ func TestEditorSeparatorOption(t *testing.T) {
 func TestEditorKeyAnchoring(t *testing.T) {
 	dir := t.TempDir()
 	target := writeFile(t, dir, "conf", "UserDir disabled\nUser daemon\n")
-	ed := NewEditorModule(posix.NewAdapter()).Open(target)
+	ed := New(diskFile{path: target}, Options{})
 	if err := ed.Property("User", "www-data"); err != nil {
 		t.Fatal(err)
 	}
-	got := ed.Read()
+	got, _ := ed.Read()
 	if !strings.Contains(got, "UserDir disabled") {
 		t.Fatalf("UserDir clobbered:\n%s", got)
 	}
@@ -229,14 +228,14 @@ func TestEditorLineInPlace(t *testing.T) {
 		"</Directory>",
 		"",
 	}, "\n"))
-	ed := NewEditorModule(posix.NewAdapter()).Open(target)
+	ed := New(diskFile{path: target}, Options{})
 	if err := ed.Line(`^\s*<Directory\s+"`, `<Directory "/var/www/html">`); err != nil {
 		t.Fatal(err)
 	}
 	if err := ed.Line(`^\s*AllowOverride\s+`, "AllowOverride All"); err != nil {
 		t.Fatal(err)
 	}
-	got := ed.Read()
+	got, _ := ed.Read()
 	want := "DocumentRoot \"/usr/local/apache2/htdocs\"\n<Directory \"/var/www/html\">\nAllowOverride All\n</Directory>\n"
 	if got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
@@ -250,11 +249,11 @@ func TestEditorFragment(t *testing.T) {
 	php := writeFile(t, dir, "https.php", "<?php\nif ( $proto === 'https' ) {\n    $_SERVER['HTTPS'] = 'on';\n}\n")
 	cfg := writeFile(t, dir, "wp-config.php", "<?php\n// body\n")
 
-	ed := NewEditorModule(posix.NewAdapter()).Open(cfg, EditorOptions{Comment: "//"})
+	ed := New(diskFile{path: cfg}, Options{Comment: "//"})
 	if err := ed.Fragment("https", php, FragmentOptions{After: `^<\?php`}); err != nil {
 		t.Fatal(err)
 	}
-	got := ed.Read()
+	got, _ := ed.Read()
 	for _, want := range []string{"// BEGIN ezx:https", "$_SERVER['HTTPS'] = 'on';", "// END ezx:https"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q:\n%s", want, got)
@@ -272,14 +271,16 @@ func TestEditorFragment(t *testing.T) {
 
 	// Idempotent.
 	_ = ed.Fragment("https", php, FragmentOptions{After: `^<\?php`})
-	if c := strings.Count(ed.Read(), "// BEGIN ezx:https"); c != 1 {
-		t.Fatalf("fragment duplicated (%d):\n%s", c, ed.Read())
+	got, _ = ed.Read()
+	if c := strings.Count(got, "// BEGIN ezx:https"); c != 1 {
+		t.Fatalf("fragment duplicated (%d):\n%s", c, got)
 	}
 
 	// Remove.
 	_ = ed.Fragment("https", "")
-	if strings.Contains(ed.Read(), "ezx:https") {
-		t.Fatalf("fragment not removed:\n%s", ed.Read())
+	got, _ = ed.Read()
+	if strings.Contains(got, "ezx:https") {
+		t.Fatalf("fragment not removed:\n%s", got)
 	}
 }
 
@@ -287,13 +288,13 @@ func TestEditorFragment(t *testing.T) {
 func TestEditorDefine(t *testing.T) {
 	dir := t.TempDir()
 	cfg := writeFile(t, dir, "wp-config.php", "<?php\ndefine('WP_DEBUG', false);\n")
-	ed := NewEditorModule(posix.NewAdapter()).Open(cfg)
+	ed := New(diskFile{path: cfg}, Options{})
 
 	_ = ed.Define("WP_DEBUG", "true")
 	_ = ed.Define("WP_MEMORY_LIMIT", "256M")
 	_ = ed.Define("WP_REDIS_CONFIG", "[ 'host' => 'redis' ]")
 
-	got := ed.Read()
+	got, _ := ed.Read()
 	for _, want := range []string{
 		"define('WP_DEBUG', true);",
 		"define('WP_MEMORY_LIMIT', '256M');",

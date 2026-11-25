@@ -5,10 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"sync"
-	"unicode"
 
 	esbuild "github.com/evanw/esbuild/pkg/api"
 	"github.com/grafana/sobek"
@@ -98,28 +96,16 @@ func (b vmBinder) Invoker() scriptengine.Invoker { return b.gate }
 // through it around blocking calls so callbacks can be admitted safely.
 func (b vmBinder) Gate() scriptengine.Gate { return b.gate }
 
-// vmGate is the sobek adapter's scriptengine.Gate. It is the single point that
-// decides whether a callback may enter the VM right now:
-//
-//   - parked: the script goroutine is suspended inside a blocking host call
-//     (chain.run's event router, a one-shot process run, a probe poll), which
-//     is exactly when lifecycle and scheduler callbacks fire.
-//   - running: the script frame is live — a callback must not enter; Call
-//     returns scriptengine.ErrNotParked and the caller skips it.
-//
-// entry serializes admitted callbacks so two node goroutines exiting at the
-// same instant cannot be inside the VM together. Entry is deliberately
-// non-reentrant: a callback must not call a blocking host function, which the
-// callback contract already requires ("short and non-blocking"); best-effort
-// deliveries (process.run's streaming lines) use TryCall so they degrade to a
-// skip instead of blocking a callback that is already inside the VM.
+// vmGate is the sobek adapter's scriptengine.Gate: it admits a callback only
+// while the script is parked in a blocking host call (when lifecycle and
+// scheduler callbacks fire) and refuses it while the script frame is live.
+// entry serializes admitted callbacks; it is deliberately non-reentrant, so
+// callbacks must stay short (best-effort deliveries use TryCall).
 type vmGate struct {
 	vm *sobek.Runtime
 
-	// gateCh is closed while the script is parked (callbacks admitted).
-	gateCh chan struct{}
-	// entry admits one callback at a time.
-	entry sync.Mutex
+	gateCh chan struct{} // closed while parked (callbacks admitted)
+	entry  sync.Mutex    // admits one callback at a time
 
 	mu       sync.Mutex
 	parkN    int // nesting depth of Park/Unpark
@@ -127,7 +113,6 @@ type vmGate struct {
 	idle     *sync.Cond
 }
 
-// newVMGate returns a gate for the given VM, starting in the running state.
 func newVMGate(vm *sobek.Runtime) *vmGate {
 	g := &vmGate{
 		vm:     vm,
@@ -186,8 +171,7 @@ func (g *vmGate) Call(fn any, args ...any) (any, error) {
 	g.entry.Lock()
 	defer g.entry.Unlock()
 
-	// Re-check after waiting for the entry lock: Unpark may have resumed the
-	// script in the meantime, in which case the VM must not be entered.
+	// Unpark may have resumed the script while we waited for entry.
 	if !g.isParked() {
 		return nil, scriptengine.ErrNotParked
 	}
@@ -223,7 +207,7 @@ func (g *vmGate) enter(fn any, args ...any) (any, error) {
 		g.idle.Broadcast()
 		g.mu.Unlock()
 	}()
-	return invoke(g.vm, fn, args...)
+	return scriptengine.Invoke(g.vm, fn, args...)
 }
 
 // Do runs fn inside the callback window, serialized with other callbacks, and
@@ -236,14 +220,11 @@ func (g *vmGate) Do(fn func()) bool {
 	if !g.isParked() {
 		return false
 	}
-	// Serialize with any other callback. The wait is bounded: callbacks are
-	// required to be short and non-blocking, and an admitted callback never
-	// waits on the script goroutine.
+	// Bounded wait: an admitted callback never waits on the script goroutine.
 	g.entry.Lock()
 	defer g.entry.Unlock()
 
-	// Re-check after waiting for the entry lock: Unpark may have resumed the
-	// script in the meantime, in which case the callback must be skipped.
+	// Unpark may have resumed the script while we waited for entry.
 	if !g.isParked() {
 		return false
 	}
@@ -268,54 +249,14 @@ func (g *vmGate) isParked() bool {
 	return parked
 }
 
-// invoke calls fn — a callable sobek value delivered by reflection binding.
-// For an `any` parameter sobek delivers a native wrapper of type
-// func(sobek.FunctionCall) sobek.Value; direct sobek.Callable / sobek.Value
-// shapes are accepted too. Args are converted from Go values and the result
-// is exported to a plain Go value.
-func invoke(vm *sobek.Runtime, fn any, args ...any) (any, error) {
-	var callable sobek.Callable
-	switch v := fn.(type) {
-	case sobek.Callable:
-		callable = v
-	case sobek.Value:
-		f, ok := sobek.AssertFunction(v)
-		if !ok {
-			return nil, fmt.Errorf("handler is not a callable script function")
-		}
-		callable = f
-	case func(sobek.FunctionCall) sobek.Value:
-		wrapped := func(this sobek.Value, callArgs ...sobek.Value) (sobek.Value, error) {
-			return v(sobek.FunctionCall{This: this, Arguments: callArgs}), nil
-		}
-		callable = wrapped
-	default:
-		return nil, fmt.Errorf("handler is not a callable script function")
-	}
-	goArgs := make([]sobek.Value, len(args))
-	for j, a := range args {
-		goArgs[j] = vm.ToValue(a)
-	}
-	res, err := callable(sobek.Undefined(), goArgs...)
-	if err != nil {
-		return nil, err
-	}
-	if res == nil || sobek.IsUndefined(res) || sobek.IsNull(res) {
-		return nil, nil
-	}
-	return res.Export(), nil
-}
-
-// runSource executes the given source on a fresh sobek runtime with the given
-// program name, registering the host modules and wiring context cancellation.
-// The VM starts in the running state: callbacks are admitted only while the
-// script parks inside a blocking host call (see scriptengine.Gate).
+// runSource executes source on a fresh sobek runtime named name, registering
+// the host modules and wiring context cancellation. Callbacks are admitted only
+// while the script parks inside a blocking host call (see scriptengine.Gate).
 func (e *Engine) runSource(ctx context.Context, name, source string) error {
 	vm := sobek.New()
-	vm.SetFieldNameMapper(newFieldNameMapper())
+	vm.SetFieldNameMapper(scriptengine.NewFieldNameMapper())
 
-	// Set up the require registry so require("ezx/...") resolves to the
-	// registered host modules.
+	// require("ezx/...") resolves to the registered host modules.
 	registry := require.NewRegistry(require.WithGlobalFolders())
 	registry.Enable(vm)
 	gate := newVMGate(vm)
@@ -328,18 +269,11 @@ func (e *Engine) runSource(ctx context.Context, name, source string) error {
 		})
 	}
 
-	// Enable interrupt on context cancellation (e.g. SIGTERM triggers the
-	// caller's context cancellation, which interrupts a runaway script).
-	//
-	// The interrupt is withheld while the script is parked in a blocking host
-	// call. sobek's Interrupt is not park-aware: firing it at a parked script
-	// unwinds that host call, and for chain.run — the main parking window — that
-	// meant aborting a chain that was already draining, so a clean SIGTERM
-	// shutdown surfaced as "run script: context cancelled" and ezx exited 1
-	// instead of reporting success. A parked script has, by definition, handed
-	// control to Go, so the host call owns the cancellation (chain.run drains
-	// its nodes; process.sleep returns ctx.Err()). Only a script that is
-	// genuinely executing again is interrupted.
+	// Interrupt a runaway script on context cancellation, but never while it is
+	// parked in a blocking host call: sobek's Interrupt is not park-aware, so it
+	// would unwind that call and turn a clean SIGTERM chain drain into "run
+	// script: context cancelled" (exit 1). A parked script hands cancellation
+	// to the host call; only a genuinely running script is interrupted.
 	done := make(chan struct{})
 	go func() {
 		select {
@@ -361,47 +295,4 @@ func (e *Engine) runSource(ctx context.Context, name, source string) error {
 		return fmt.Errorf("run script: %w", err)
 	}
 	return nil
-}
-
-// tagMapper maps struct fields to JS names. It prefers an explicit `goja:"..."`
-// tag and otherwise lower-cases leading acronyms (FS→fs, TCP→tcp) or the first
-// letter of a camelCase name.
-type tagMapper struct{}
-
-func (tagMapper) FieldName(t reflect.Type, f reflect.StructField) string {
-	if tag := f.Tag.Get("goja"); tag != "" {
-		return tag
-	}
-	return lowerName(f.Name)
-}
-
-func (tagMapper) MethodName(_ reflect.Type, m reflect.Method) string {
-	return lowerName(m.Name)
-}
-
-// lowerName lower-cases a leading acronym (all-caps run) or just the first
-// letter. e.g. FS→fs, TCPHost→tcpHost, BinaryPath→binaryPath.
-func lowerName(s string) string {
-	if s == "" {
-		return s
-	}
-	i := 0
-	for i < len(s) && s[i] >= 'A' && s[i] <= 'Z' {
-		i++
-	}
-	if i == len(s) {
-		// All-caps name (TCP, HTTP, PID, FS): lowercase it entirely.
-		return strings.ToLower(s)
-	}
-	if i > 1 && i < len(s) && s[i] >= 'a' && s[i] <= 'z' {
-		// All-caps run followed by a lowercase letter: keep the last upper as
-		// the acronym boundary is not clean (e.g. HTTPResponse → httpResponse).
-		i--
-	}
-	return string(unicode.ToLower(rune(s[0]))) + s[1:]
-}
-
-// newFieldNameMapper returns the field-name mapper used for host modules.
-func newFieldNameMapper() sobek.FieldNameMapper {
-	return tagMapper{}
 }

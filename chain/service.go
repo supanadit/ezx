@@ -3,7 +3,6 @@ package chain
 
 import (
 	"fmt"
-
 	"github.com/supanadit/ezx/domain"
 )
 
@@ -11,13 +10,11 @@ import (
 type Service struct{}
 
 func NewService() *Service { return &Service{} }
-
 func (s *Service) Validate(chain domain.ProcessChain) error {
 	nodes := chain.Nodes
 	if len(nodes) == 0 {
 		return nil
 	}
-
 	// Names must be non-empty and unique; flag the Children+DependsOn mix.
 	index := make(map[string]int, len(nodes))
 	for i := range nodes {
@@ -45,11 +42,6 @@ func (s *Service) Validate(chain domain.ProcessChain) error {
 			return err
 		}
 	}
-
-	// domain.Oneshot restrictions: a oneshot runs to completion, so it cannot combine
-	// with Exec (exec replaces PID 1 and never returns), Scheduler (a scheduled
-	// node is by definition not a one-shot), Health (no long-running process to
-	// probe), or needParentReady (a oneshot is "ready" only when it exits 0).
 	for i := range nodes {
 		n := &nodes[i]
 		if !n.Oneshot {
@@ -68,11 +60,7 @@ func (s *Service) Validate(chain domain.ProcessChain) error {
 			return fmt.Errorf("oneshot node %q cannot set needParentReady", n.Name)
 		}
 	}
-
-	// domain.Edge references must resolve, be non-self, and never point at an exec node.
-	// These checks run over each node's canonical edges (from either DependsOn+
-	// NeedParentReady or DependsOnEdges); canonicalEdges also rejects the
-	// DependsOn+DependsOnEdges mix and unknown waitFor values.
+	// Edges must resolve, be non-self, and never point at an exec node.
 	for i := range nodes {
 		edges, err := canonicalEdges(nodes[i])
 		if err != nil {
@@ -91,11 +79,7 @@ func (s *Service) Validate(chain domain.ProcessChain) error {
 			}
 		}
 	}
-
-	// Exec restrictions: at most one exec node. An exec node may have DependsOn,
-	// but only on oneshot nodes (the "init DAG → exec main" pattern): a oneshot
-	// dep exits 0 before the exec fires, so the exec becomes PID 1 only after
-	// init completes. Deps are guaranteed to resolve (edge loop above).
+	// At most one exec node; it may depend only on oneshot nodes (init DAG → exec main).
 	execCount := 0
 	for i := range nodes {
 		if !nodes[i].Exec {
@@ -116,13 +100,8 @@ func (s *Service) Validate(chain domain.ProcessChain) error {
 	if execCount > 1 {
 		return fmt.Errorf("at most one exec node allowed, found %d", execCount)
 	}
-
-	// DFS cycle detection; on a back edge, name the cycle.
-	const (
-		visitNone = 0
-		visitIn   = 1
-		visitDone = 2
-	)
+	// DFS cycle detection; on a back edge name the cycle.
+	const visitNone, visitIn, visitDone = 0, 1, 2
 	visit := make([]int, len(nodes))
 	stack := make([]string, 0, len(nodes))
 	var dfs func(i int) error
@@ -163,7 +142,6 @@ func (s *Service) Validate(chain domain.ProcessChain) error {
 	}
 	return nil
 }
-
 func (s *Service) Normalize(c domain.ProcessChain) (domain.ProcessChain, error) {
 	var nodes []domain.ProcessNode
 	if len(c.Nodes) > 0 {
@@ -213,12 +191,8 @@ func (s *Service) Normalize(c domain.ProcessChain) (domain.ProcessChain, error) 
 		}
 		nodes[i].Edges = edges
 	}
-	// ExecDefault is a chain-level policy, not a per-node one: carry it
-	// through normalization so the orchestrator can honour an explicit opt-out
-	// of the implicit lone-node exec.
 	return domain.ProcessChain{Nodes: nodes, ExecDefault: c.ExecDefault, Gate: c.Gate}, nil
 }
-
 func canonicalEdges(n domain.ProcessNode) ([]domain.Edge, error) {
 	if len(n.DependsOn) > 0 && len(n.DependsOnEdges) > 0 {
 		return nil, fmt.Errorf("node %q sets both dependsOn and dependsOnEdges", n.Name)
@@ -247,7 +221,6 @@ func canonicalEdges(n domain.ProcessNode) ([]domain.Edge, error) {
 	}
 	return edges, nil
 }
-
 func isValidWaitMode(w domain.WaitMode) bool {
 	switch w {
 	case domain.WaitStarted, domain.WaitReady, domain.WaitExit:
@@ -255,7 +228,6 @@ func isValidWaitMode(w domain.WaitMode) bool {
 	}
 	return false
 }
-
 func validateLogRotate(n *domain.ProcessNode) error {
 	cfg := n.LogRotate
 	if cfg == nil {
@@ -281,22 +253,16 @@ func validateLogRotate(n *domain.ProcessNode) error {
 			return fmt.Errorf("node %q: logRotate files[%d] has an empty include pattern", n.Name, i)
 		}
 	}
-	switch reopenModeOrDefault(cfg) {
-	case domain.ReopenSignal, domain.ReopenCopyTruncate:
-	default:
+	if r := reopenModeOrDefault(cfg); r != domain.ReopenSignal && r != domain.ReopenCopyTruncate {
 		return fmt.Errorf("node %q: logRotate has unknown reopen %q (want %q or %q)", n.Name, cfg.Reopen, domain.ReopenSignal, domain.ReopenCopyTruncate)
 	}
-	switch onMissingPidOrDefault(cfg) {
-	case domain.OnMissingPidSkip, domain.OnMissingPidFail:
-	default:
+	if p := onMissingPidOrDefault(cfg); p != domain.OnMissingPidSkip && p != domain.OnMissingPidFail {
 		return fmt.Errorf("node %q: logRotate has unknown onMissingPid %q (want %q or %q)", n.Name, cfg.OnMissingPid, domain.OnMissingPidSkip, domain.OnMissingPidFail)
 	}
 	if cfg.Interval < 0 {
 		return fmt.Errorf("node %q: logRotate interval must not be negative", n.Name)
 	}
 	if reopenModeOrDefault(cfg) == domain.ReopenSignal && cfg.Signal == "" {
-		// A group signal is optional only when every file carries its own;
-		// the single-file shorthand has no per-file slot, so it must set it.
 		if len(cfg.Files) == 0 {
 			return fmt.Errorf("node %q: logRotate reopen %q requires a signal", n.Name, domain.ReopenSignal)
 		}
@@ -319,7 +285,6 @@ func validateLogRotate(n *domain.ProcessNode) error {
 	}
 	return nil
 }
-
 func reopenModeOrDefault(cfg *domain.LogRotateConfig) domain.ReopenMode {
 	if cfg.Reopen == "" {
 		return domain.ReopenSignal

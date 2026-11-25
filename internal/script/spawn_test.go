@@ -3,33 +3,94 @@ package script
 import (
 	"context"
 	"os"
-	"path/filepath"
-	"reflect"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/internal/repository/posix"
 )
 
-// realProcFactory returns a local-OS process repository for tests that need
-// to actually run a command.
-func realProcFactory() ProcessFactory {
-	return func(node domain.ProcessNode) ProcessHandle {
-		return posix.NewProcessRepository(node, nil)
+// fakeHandle is a ProcessHandle double: it reports a fixed exit code/output and
+// records signal/kill calls. Real process mechanics (spawn, exit codes, signal
+// delivery) are the posix adapter's tests; this locks the channel wrapper.
+type fakeHandle struct {
+	code           int
+	stdout, stderr string
+	block          bool // Wait blocks until finish is closed
+
+	mu       sync.Mutex
+	signaled bool
+	sig      os.Signal
+	killed   bool
+
+	finish chan struct{}
+	done   chan struct{}
+	once   sync.Once
+}
+
+func newFakeHandle(code int, stdout, stderr string) *fakeHandle {
+	return &fakeHandle{code: code, stdout: stdout, stderr: stderr, finish: make(chan struct{}), done: make(chan struct{})}
+}
+
+func (h *fakeHandle) Start(context.Context, []string, domain.LogConfig) error { return nil }
+
+func (h *fakeHandle) Wait() (int, error) {
+	if h.block {
+		<-h.finish
+	}
+	h.once.Do(func() { close(h.done) })
+	return h.code, nil
+}
+
+func (h *fakeHandle) Signal(sig os.Signal) error {
+	h.mu.Lock()
+	h.signaled, h.sig = true, sig
+	h.mu.Unlock()
+	if h.block {
+		h.stop()
+	}
+	return nil
+}
+
+func (h *fakeHandle) Kill() error {
+	h.mu.Lock()
+	h.killed = true
+	h.mu.Unlock()
+	h.stop()
+	return nil
+}
+
+func (h *fakeHandle) stop() { h.onceStop() }
+
+func (h *fakeHandle) onceStop() {
+	select {
+	case <-h.finish:
+	default:
+		close(h.finish)
 	}
 }
 
-type fakeChainService struct{}
+func (h *fakeHandle) PID() int                 { return 4242 }
+func (h *fakeHandle) Done() <-chan struct{}    { return h.done }
+func (h *fakeHandle) Output() (string, string) { return h.stdout, h.stderr }
 
-func (fakeChainService) Normalize(c domain.ProcessChain) (domain.ProcessChain, error) { return c, nil }
-func (fakeChainService) Validate(c domain.ProcessChain) error                         { return nil }
+// fakeExec records Exec calls.
+func fakeExec(domain.Process, []string) error { return nil }
+
+func fakeModule(h *fakeHandle) *ProcessModule {
+	return NewProcessModule(processModuleDeps{
+		ctx:     context.Background(),
+		factory: func(domain.ProcessNode) ProcessHandle { return h },
+		exec:    fakeExec,
+	})
+}
 
 func TestProcessRunReturnsExitCode(t *testing.T) {
-	m := NewProcessModule(processModuleDeps{ctx: context.Background(), factory: realProcFactory(), execer: posix.NewAdapter(), inv: nil, gate: nil})
+	m := fakeModule(newFakeHandle(3, "", ""))
 
-	code, err := m.Run(runOpts{Process: domain.Process{BinaryPath: "/bin/sh", Arguments: []string{"-c", "exit 3"}}})
+	code, err := m.Run(runOpts{Process: domain.Process{BinaryPath: "/bin/sh"}})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -39,9 +100,9 @@ func TestProcessRunReturnsExitCode(t *testing.T) {
 }
 
 func TestProcessRunCheckThrowsOnNonZero(t *testing.T) {
-	m := NewProcessModule(processModuleDeps{ctx: context.Background(), factory: realProcFactory(), execer: posix.NewAdapter(), inv: nil, gate: nil})
+	m := fakeModule(newFakeHandle(4, "", ""))
 
-	_, err := m.Run(runOpts{Process: domain.Process{BinaryPath: "/bin/sh", Arguments: []string{"-c", "exit 4"}}, Check: true})
+	_, err := m.Run(runOpts{Process: domain.Process{BinaryPath: "/bin/sh"}, Check: true})
 	if err == nil {
 		t.Fatal("expected error on non-zero exit with check=true")
 	}
@@ -52,7 +113,7 @@ func TestProcessRunCheckThrowsOnNonZero(t *testing.T) {
 
 // TestProcessRunCheckOkOnZero verifies check=true on a clean exit returns 0.
 func TestProcessRunCheckOkOnZero(t *testing.T) {
-	m := NewProcessModule(processModuleDeps{ctx: context.Background(), factory: realProcFactory(), execer: posix.NewAdapter(), inv: nil, gate: nil})
+	m := fakeModule(newFakeHandle(0, "", ""))
 
 	code, err := m.Run(runOpts{Process: domain.Process{BinaryPath: "/bin/true"}, Check: true})
 	if err != nil {
@@ -65,20 +126,15 @@ func TestProcessRunCheckOkOnZero(t *testing.T) {
 
 // TestProcessRunTimeoutKillsAndReports pins the timeout contract: an
 // opts.Timeout that elapses must kill the process and surface a "timed out"
-// error. It used to pass for the wrong reason — the process adapter spawns via
-// exec.CommandContext, whose cancellation watcher SIGKILLed the child the
-// instant the derived context expired, so the call returned an exit-code error
-// before the explicit timeout check could ever be reached.
+// error.
 func TestProcessRunTimeoutKillsAndReports(t *testing.T) {
-	m := NewProcessModule(processModuleDeps{ctx: context.Background(), factory: realProcFactory(), execer: posix.NewAdapter(), inv: nil, gate: nil})
+	h := newFakeHandle(1, "", "")
+	h.block = true
+	m := fakeModule(h)
 
-	start := time.Now()
-	// `exec sleep 30` replaces the shell, so the kill lands on the sleeping
-	// process (a signal to a shell blocked in `sleep 30` would be handled only
-	// after sleep returns).
 	code, err := m.Run(runOpts{
-		Process: domain.Process{BinaryPath: "/bin/sh", Arguments: []string{"-c", "exec sleep 30"}},
-		Timeout: int64(300 * time.Millisecond),
+		Process: domain.Process{BinaryPath: "/bin/sleep"},
+		Timeout: int64(20 * time.Millisecond),
 	})
 	if err == nil {
 		t.Fatal("expected a timeout error, got nil")
@@ -86,8 +142,11 @@ func TestProcessRunTimeoutKillsAndReports(t *testing.T) {
 	if !strings.Contains(err.Error(), "timed out") {
 		t.Fatalf("error = %v, want it to report the timeout", err)
 	}
-	if elapsed := time.Since(start); elapsed > 10*time.Second {
-		t.Fatalf("timeout took %v, want it bounded by the 300ms budget", elapsed)
+	h.mu.Lock()
+	killed := h.killed
+	h.mu.Unlock()
+	if !killed {
+		t.Fatal("timed-out process was not killed")
 	}
 	if code == 0 {
 		t.Fatalf("killed process reported exit code 0")
@@ -95,35 +154,27 @@ func TestProcessRunTimeoutKillsAndReports(t *testing.T) {
 }
 
 // TestProcessHandleCancelSignalsNotKills pins the spawn cancellation contract:
-// cancelling the module context must interrupt a spawned process with a signal
-// it can trap (graceful), never an uncatchable SIGKILL. Before the fix this was
-// a SIGKILL from os/exec's cancellation watcher, so a trap-based shutdown never
-// ran.
+// cancelling the module context interrupts a spawned process with a catchable
+// signal, never SIGKILL.
 func TestProcessHandleCancelSignalsNotKills(t *testing.T) {
-	marker := filepath.Join(t.TempDir(), "term")
 	ctx, cancel := context.WithCancel(context.Background())
-	m := NewProcessModule(processModuleDeps{ctx: ctx, factory: realProcFactory(), execer: posix.NewAdapter(), inv: nil, gate: nil})
-
-	h := m.Spawn(domain.ProcessNode{
-		Name: "trapper",
-		Process: domain.Process{
-			BinaryPath: "/bin/sh",
-			Arguments:  []string{"-c", `trap 'echo trapped > "$MARKER"; exit 0' TERM; while true; do sleep 0.1; done`},
-			Environment: []string{
-				"MARKER=" + marker,
-			},
-		},
+	h := newFakeHandle(0, "", "")
+	h.block = true
+	m := NewProcessModule(processModuleDeps{
+		ctx:     ctx,
+		factory: func(domain.ProcessNode) ProcessHandle { return h },
+		exec:    fakeExec,
 	})
-	if err := h.Start(nil); err != nil {
+
+	spawned := m.Spawn(domain.ProcessNode{Name: "trapper"})
+	if err := spawned.Start(nil); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-
-	time.Sleep(500 * time.Millisecond)
 	cancel()
 
 	waitErr := make(chan error, 1)
 	go func() {
-		_, err := h.Wait()
+		_, err := spawned.Wait()
 		waitErr <- err
 	}()
 	select {
@@ -131,18 +182,24 @@ func TestProcessHandleCancelSignalsNotKills(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Wait: %v", err)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("process did not exit after cancellation (was it SIGKILLed?)")
+	case <-time.After(5 * time.Second):
+		t.Fatal("process did not exit after cancellation")
 	}
-	if _, err := os.Stat(marker); err != nil {
-		t.Fatalf("cancellation did not reach the process as a catchable signal: %v", err)
+	h.mu.Lock()
+	signaled, killed, sig := h.signaled, h.killed, h.sig
+	h.mu.Unlock()
+	if !signaled || sig != syscall.SIGTERM {
+		t.Fatalf("cancellation signaled = %v (%v), want SIGTERM", signaled, sig)
+	}
+	if killed {
+		t.Fatal("cancellation must not SIGKILL")
 	}
 }
 
 func TestProcessCaptureStdout(t *testing.T) {
-	m := NewProcessModule(processModuleDeps{ctx: context.Background(), factory: realProcFactory(), execer: posix.NewAdapter(), inv: nil, gate: nil})
+	m := fakeModule(newFakeHandle(0, "hello\n", ""))
 
-	res, err := m.Capture(runOpts{Process: domain.Process{BinaryPath: "/bin/echo", Arguments: []string{"hello"}}})
+	res, err := m.Capture(runOpts{Process: domain.Process{BinaryPath: "/bin/echo"}})
 	if err != nil {
 		t.Fatalf("Capture: %v", err)
 	}
@@ -155,10 +212,10 @@ func TestProcessCaptureStdout(t *testing.T) {
 }
 
 func TestProcessCaptureCheckThrowsWithStderr(t *testing.T) {
-	m := NewProcessModule(processModuleDeps{ctx: context.Background(), factory: realProcFactory(), execer: posix.NewAdapter(), inv: nil, gate: nil})
+	m := fakeModule(newFakeHandle(2, "", "oops\n"))
 
 	_, err := m.Capture(runOpts{
-		Process: domain.Process{BinaryPath: "/bin/sh", Arguments: []string{"-c", "echo oops >&2; exit 2"}},
+		Process: domain.Process{BinaryPath: "/bin/sh"},
 		Check:   true,
 	})
 	if err == nil {
@@ -170,7 +227,17 @@ func TestProcessCaptureCheckThrowsWithStderr(t *testing.T) {
 }
 
 func TestProcessShell(t *testing.T) {
-	m := NewProcessModule(processModuleDeps{ctx: context.Background(), factory: realProcFactory(), execer: posix.NewAdapter(), inv: nil, gate: nil})
+	h := newFakeHandle(0, "", "")
+	m := NewProcessModule(processModuleDeps{
+		ctx: context.Background(),
+		factory: func(n domain.ProcessNode) ProcessHandle {
+			if len(n.Process.Arguments) == 2 && strings.Contains(n.Process.Arguments[1], "exit 5") {
+				return newFakeHandle(5, "", "")
+			}
+			return h
+		},
+		exec: fakeExec,
+	})
 
 	code, err := m.Shell("exit 0", shellOpts{})
 	if err != nil {
@@ -198,16 +265,21 @@ func TestShellQuote(t *testing.T) {
 
 func TestProcessCaptureStreamingCallback(t *testing.T) {
 	var lines []string
-	m := NewProcessModule(processModuleDeps{ctx: context.Background(), factory: realProcFactory(), execer: posix.NewAdapter(), inv: &collectInvoker{fn: func(arg any) { lines = append(lines, arg.(string)) }}, gate: nil})
+	m := NewProcessModule(processModuleDeps{
+		ctx:     context.Background(),
+		factory: func(domain.ProcessNode) ProcessHandle { return newFakeHandle(0, "a\nb", "") },
+		exec:    fakeExec,
+		inv:     &collectInvoker{fn: func(arg any) { lines = append(lines, arg.(string)) }},
+	})
 
 	_, err := m.Capture(runOpts{
-		Process:  domain.Process{BinaryPath: "/bin/echo", Arguments: []string{"a\nb"}},
+		Process:  domain.Process{BinaryPath: "/bin/echo"},
 		OnStdout: "callback",
 	})
 	if err != nil {
 		t.Fatalf("Capture: %v", err)
 	}
-	if !reflect.DeepEqual(lines, []string{"a", "b"}) {
+	if len(lines) != 2 || lines[0] != "a" || lines[1] != "b" {
 		t.Fatalf("callback lines = %v, want [a b]", lines)
 	}
 }
@@ -223,15 +295,3 @@ func (c *collectInvoker) Call(fn any, args ...any) (any, error) {
 	}
 	return nil, nil
 }
-
-// fakeEnvService satisfies script.EnvService for channel-level tests.
-type fakeEnvService struct{}
-
-func (fakeEnvService) Get(string, ...string) string              { return "" }
-func (fakeEnvService) Has(string) bool                           { return false }
-func (fakeEnvService) IsTruthy(string, ...string) bool           { return false }
-func (fakeEnvService) NormalizeBool(string) string               { return "" }
-func (fakeEnvService) All() map[string]string                    { return nil }
-func (fakeEnvService) Int(string, ...int) (int, error)           { return 0, nil }
-func (fakeEnvService) Bool(string, ...bool) bool                 { return false }
-func (fakeEnvService) List(string, string, ...[]string) []string { return nil }

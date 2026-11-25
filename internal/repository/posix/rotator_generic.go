@@ -18,16 +18,14 @@ const (
 	rotateDefaultMaxBackups = 3
 )
 
-// matchedFile pairs a matched log file with the include entry that selected it,
-// so per-file overrides (maxBytes/maxBackups/signal) resolve deterministically:
-// the first matching entry in declaration order wins.
+// matchedFile pairs a log file with the entry that selected it; the first
+// matching entry in declaration order wins its overrides.
 type matchedFile struct {
 	path  string
 	entry domain.LogRotateFile
 }
 
-// crossedFile is a matched file that has crossed its threshold in this pass,
-// carrying the archive it was rotated to.
+// crossedFile is a file past its threshold this pass, with its archive.
 type crossedFile struct {
 	path    string
 	entry   domain.LogRotateFile
@@ -85,9 +83,8 @@ func includeEntries(cfg domain.LogRotateConfig) []domain.LogRotateFile {
 	return nil
 }
 
-// resolveKey returns a stable identity for a file so the same file listed by
-// two patterns is rotated once. It prefers a symlink-resolved absolute path and
-// falls back to the absolute path when resolution fails.
+// resolveKey returns a stable identity for a file (symlink-resolved when
+// possible) so the same file listed by two patterns is rotated once.
 func resolveKey(path string) string {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -111,10 +108,9 @@ func excluded(patterns []string, path string) bool {
 	return false
 }
 
-// pathMatch applies filepath.Match semantics the way the include list is
-// interpreted: separator-free patterns match basenames, others match the path.
-// It also compares absolute-normalized forms so a relative pattern matches the
-// absolute paths fsnotify reports.
+// pathMatch applies filepath.Match as the include list is interpreted:
+// separator-free patterns match basenames, others the path; absolute forms are
+// compared too so relative patterns match fsnotify's absolute paths.
 func pathMatch(pattern, path string) bool {
 	if pattern == "" {
 		return false
@@ -178,8 +174,7 @@ func rotateThreshold(cfg domain.LogRotateConfig, e domain.LogRotateFile) int64 {
 	return limit
 }
 
-// isOversized reports whether a file of the given size should take the
-// tail-only path (its head is never read).
+// isOversized reports whether a file takes the tail-only path.
 func isOversized(cfg domain.LogRotateConfig, size int64) bool {
 	return cfg.Oversized != nil && size >= cfg.Oversized.MaxBytes
 }
@@ -189,11 +184,10 @@ func targetAvailable(target logrotate.Target) bool {
 	return target != nil && target.PID() > 0
 }
 
-// rotatePass performs one size evaluation and rotation over every matched file.
-// Order is deliberate: check the reopen target, rename (or copy+truncate) every
-// crossed file, send the reopen signal once per distinct signal, and only then
-// compress and prune — so a rename+compress can never archive bytes the app
-// writes before it reopens (compressing first is the classic bug).
+// rotatePass evaluates and rotates every matched file. Order is deliberate:
+// target check, rename/copy+truncate, one reopen signal per distinct signal,
+// then compress and prune — so compression never archives bytes the app writes
+// before it reopens.
 func (r *Rotator) rotatePass(cfg domain.LogRotateConfig, target logrotate.Target) {
 	reopen := repository.ReopenModeOrDefault(cfg)
 	if reopen == domain.ReopenSignal && !targetAvailable(target) {
@@ -269,9 +263,8 @@ func (r *Rotator) rotatePass(cfg domain.LogRotateConfig, target logrotate.Target
 	}
 }
 
-// signalOnce sends the reopen signal for each distinct signal among the
-// successfully rotated files. Several logs usually belong to the same process,
-// so a shared signal is delivered once for the whole pass.
+// signalOnce sends each distinct reopen signal once: several logs usually
+// belong to the same process.
 func (r *Rotator) signalOnce(cfg domain.LogRotateConfig, crossed []crossedFile, target logrotate.Target) {
 	sent := map[string]bool{}
 	for _, cf := range crossed {

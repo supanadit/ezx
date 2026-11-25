@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/supanadit/ezx/domain"
+	"github.com/supanadit/ezx/pkg/config"
 )
 
 // apiSurface describes one script-visible object and the exact method names it
@@ -99,11 +100,11 @@ var subObjectSurfaces = []apiSurface{
 	{name: "process.spawn() → ProcessHandle", typ: reflect.TypeOf(&SpawnedProcess{}), methods: []string{
 		"start", "wait", "signal", "kill", "pid",
 	}},
-	{name: "config.builder() → ConfigBuilder", typ: reflect.TypeOf(&ConfigBuilder{}), methods: []string{
+	{name: "config.builder() → ConfigBuilder", typ: reflect.TypeOf(&config.Builder{}), methods: []string{
 		"withSeparator", "withValueFormat", "withOptions", "comment", "blank",
 		"set", "setIf", "setFlag", "setFromEnv", "section", "rows", "build",
 	}},
-	{name: "config.builder().section() → ConfigSection", typ: reflect.TypeOf(&ConfigSection{}), methods: []string{
+	{name: "config.builder().section() → ConfigSection", typ: reflect.TypeOf(&config.Section{}), methods: []string{
 		"set", "setIf", "setFlag", "setFromEnv",
 	}},
 }
