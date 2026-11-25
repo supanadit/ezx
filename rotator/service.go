@@ -5,7 +5,7 @@
 // process — a concern that is coupled to supervision.
 //
 // The concrete rotator (watcher + archive engine) lives in an adapter
-// (internal/repository/logrotate); the orchestrator depends only on this Port
+// (internal/repository/logrotate); the supervisor depends only on this Port
 // and starts one session per node for the node's supervised lifetime.
 package rotator
 
@@ -27,5 +27,5 @@ type Rotator interface {
 }
 
 // Factory constructs a Rotator. It is injected by the composition root so the
-// orchestrator never imports a concrete watcher implementation.
+// supervisor never imports a concrete watcher implementation.
 type Factory func() Rotator

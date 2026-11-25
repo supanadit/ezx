@@ -15,7 +15,7 @@ type CronSchedule struct {
 }
 
 // SchedulerConfig turns a ProcessNode into a scheduled (cron-driven) process:
-// the orchestrator runs the node's Process on each tick instead of once at
+// the supervisor runs the node's Process on each tick instead of once at
 // start. It is generic — any process can be scheduled. The optional Gate is a
 // readiness probe consulted each tick; while it fails, the tick is skipped
 // (e.g. postgres scripts gate backups on primary-role).

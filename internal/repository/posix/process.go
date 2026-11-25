@@ -57,7 +57,7 @@ func NewProcessRepository(node domain.ProcessNode, reaper *Reaper) *ProcessRepos
 // Start launches the configured process. It applies the process's
 // FilterEnv/FilterEnvPattern to the supplied parent environment, then appends
 // its additive Environment entries. Arguments are supplied by the caller (the
-// orchestrator), so this stays a thin one-process adapter.
+// supervisor), so this stays a thin one-process adapter.
 func (s *ProcessRepository) Start(ctx context.Context, env []string, lc domain.LogConfig) error {
 	if s.start {
 		return nil

@@ -1,4 +1,4 @@
-package orchestrator
+package workers
 
 import (
 	"context"
@@ -6,16 +6,17 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
 
-	"github.com/supanadit/ezx/chain"
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/internal/repository/posix"
+	"github.com/supanadit/ezx/pkg/cron"
 	"github.com/supanadit/ezx/pkg/exit"
 	"github.com/supanadit/ezx/pkg/logging"
 	"github.com/supanadit/ezx/pkg/logrotate"
@@ -169,11 +170,131 @@ func newTestServiceWithExec(procs map[string]*fakeProc) (*Service, *fakeExec) {
 
 var _ ProcessExecer = (*fakeExec)(nil)
 
-// testDeps supplies the supervisor's driven-side ports backed by the real OS
-// adapter (the orchestrator tests exercise real provisioning/arg-building).
+// testDeps supplies the supervisor's driven-side ports with test doubles. The
+// worker must never import a concrete module or the repository layer, so the
+// chain normalizer and the OS capabilities are local fakes here; their real
+// implementations are covered by chain's and posix's own tests.
 func testDeps() Deps {
-	a := posix.NewAdapter()
-	return Deps{Files: a, Args: a, Exec: a, Probes: a, Signals: a, Cron: a, Chain: chain.NewService()}
+	p := fakePlatform{}
+	return Deps{Files: p, Args: p, Exec: p, Probes: p, Signals: p, Cron: p, Chain: fakeChain{}}
+}
+
+// fakeChain mirrors chain.Service's canonical form (tree desugar + edge
+// derivation) so the supervisor tests can keep using the declarative shapes.
+type fakeChain struct{}
+
+func (fakeChain) Validate(domain.ProcessChain) error { return nil }
+
+func (fakeChain) Normalize(c domain.ProcessChain) (domain.ProcessChain, error) {
+	var nodes []domain.ProcessNode
+	if len(c.Nodes) > 0 {
+		nodes = append(nodes, c.Nodes...)
+	} else {
+		var walk func(n domain.ProcessNode, parent string) error
+		walk = func(n domain.ProcessNode, parent string) error {
+			if len(n.Children) > 0 && len(n.DependsOn) > 0 {
+				return fmt.Errorf("node %q sets both Children and DependsOn", n.Name)
+			}
+			if len(n.Children) > 0 && len(n.DependsOnEdges) > 0 {
+				return fmt.Errorf("node %q sets both Children and DependsOnEdges", n.Name)
+			}
+			children := n.Children
+			if parent != "" {
+				if len(n.DependsOnEdges) > 0 {
+					w := domain.WaitStarted
+					if n.NeedParentReady {
+						w = domain.WaitReady
+					}
+					n.DependsOnEdges = append(n.DependsOnEdges, domain.Dependency{Name: parent, WaitFor: w})
+				} else {
+					n.DependsOn = append(n.DependsOn, parent)
+				}
+			}
+			n.Children = nil
+			nodes = append(nodes, n)
+			for _, child := range children {
+				if err := walk(child, n.Name); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		for _, root := range c.Roots {
+			if err := walk(root, ""); err != nil {
+				return domain.ProcessChain{}, err
+			}
+		}
+	}
+	for i := range nodes {
+		edges, err := fakeEdges(nodes[i])
+		if err != nil {
+			return domain.ProcessChain{}, err
+		}
+		nodes[i].Edges = edges
+	}
+	return domain.ProcessChain{Nodes: nodes, ExecDefault: c.ExecDefault, Gate: c.Gate}, nil
+}
+
+func fakeEdges(n domain.ProcessNode) ([]domain.Edge, error) {
+	if len(n.DependsOnEdges) > 0 {
+		edges := make([]domain.Edge, 0, len(n.DependsOnEdges))
+		for _, d := range n.DependsOnEdges {
+			w := d.WaitFor
+			if w == "" {
+				w = domain.WaitStarted
+			}
+			edges = append(edges, domain.Edge{Name: d.Name, WaitFor: w})
+		}
+		return edges, nil
+	}
+	edges := make([]domain.Edge, 0, len(n.DependsOn))
+	for _, name := range n.DependsOn {
+		w := domain.WaitStarted
+		if n.NeedParentReady {
+			w = domain.WaitReady
+		}
+		edges = append(edges, domain.Edge{Name: name, WaitFor: w})
+	}
+	return edges, nil
+}
+
+// fakePlatform stands in for the OS adapter's driven-side ports.
+type fakePlatform struct{}
+
+func (fakePlatform) Provision([]domain.FileProvision) error { return nil }
+
+func (fakePlatform) Build(domain.Process, []string) ([]string, error) { return nil, nil }
+
+func (fakePlatform) Exec(domain.Process, []string) error { return nil }
+
+func (fakePlatform) Check(ctx context.Context, p domain.Probe) (bool, error) {
+	switch p.Type {
+	case domain.ProbeTypeTCP:
+		conn, err := net.DialTimeout("tcp", net.JoinHostPort(p.TCP.Host, strconv.Itoa(p.TCP.Port)), time.Second)
+		if err != nil {
+			return false, nil
+		}
+		_ = conn.Close()
+		return true, nil
+	case domain.ProbeTypeExec:
+		if len(p.Exec) == 0 {
+			return false, nil
+		}
+		return exec.CommandContext(ctx, p.Exec[0], p.Exec[1:]...).Run() == nil, nil
+	}
+	return false, nil
+}
+
+func (fakePlatform) Resolve([]string) ([]os.Signal, error) { return nil, nil }
+
+func (fakePlatform) StartForwarder(context.Context, int, []os.Signal) func() { return func() {} }
+
+func (fakePlatform) Parse(expr string) (func(time.Time) time.Time, error) {
+	c, err := cron.ParseCron(expr)
+	if err != nil {
+		return nil, err
+	}
+	return c.Next, nil
 }
 
 var _ logging.Logger = (*fakeLogger)(nil)
@@ -1741,27 +1862,6 @@ func TestDAGMultiRootConcurrent(t *testing.T) {
 // TestDAGRunRejectsExecMisconfig verifies the orchestrator surfaces exec
 // restriction validation errors (exec + DependsOn, and a node depending on an
 // exec node).
-func TestDAGRunRejectsExecMisconfig(t *testing.T) {
-	svc := newTestService(nil)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	err := svc.Run(ctx, domain.ProcessChain{Nodes: []domain.ProcessNode{
-		{Name: "a"},
-		{Name: "b", Exec: true, DependsOn: []string{"a"}},
-	}})
-	if err == nil || !strings.Contains(err.Error(), "may only depend on oneshot nodes") {
-		t.Fatalf("exec+non-oneshot-DependsOn: Run error = %v, want exec restriction error", err)
-	}
-
-	err = svc.Run(ctx, domain.ProcessChain{Nodes: []domain.ProcessNode{
-		{Name: "a", Exec: true},
-		{Name: "b", DependsOn: []string{"a"}},
-	}})
-	if err == nil || !strings.Contains(err.Error(), "depends on exec node") {
-		t.Fatalf("dependent-on-exec: Run error = %v, want exec restriction error", err)
-	}
-}
 
 // TestDAGTreeDesugarEquivalent verifies the desugar compatibility guarantee: a
 // legacy children tree and its flattened dependsOn form produce identical

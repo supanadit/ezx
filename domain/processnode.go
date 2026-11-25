@@ -44,7 +44,7 @@ type ProcessNode struct {
 	// signals started+ready+exited; non-zero fails (unless Optional). Mutually
 	// exclusive with Exec, Scheduler and Health; may combine with Restart.
 	Oneshot bool
-	// Scheduler makes this a cron-driven node: the orchestrator runs its
+	// Scheduler makes this a cron-driven node: the supervisor runs its
 	// Process on each tick of Schedule instead of once at start. Mutually
 	// exclusive with Exec and Health.
 	Scheduler *SchedulerConfig
@@ -84,7 +84,7 @@ type ProcessNode struct {
 
 	// Edges is the canonical derived form of this node's dependency edges,
 	// computed by Normalized from DependsOn+NeedParentReady or DependsOnEdges.
-	// The orchestrator consumes only Edges. Internal derived field; hidden from
+	// The supervisor consumes only Edges. Internal derived field; hidden from
 	// the script binding (goja:"-"), so scripts cannot bypass validation by
 	// setting `edges` directly.
 	Edges []Edge `goja:"-"`

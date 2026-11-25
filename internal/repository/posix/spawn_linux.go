@@ -48,7 +48,7 @@ func BuildProcessEnv(parentEnv []string, p domain.Process) ([]string, error) {
 // Exec replaces the current process image with the given process via
 // syscall.Exec. The environment is built exactly as for a spawned process
 // (filtering + additive entries apply identically). The caller (the
-// orchestrator) disappears and the target becomes PID 1.
+// supervisor) disappears and the target becomes PID 1.
 //
 // When the process declares a User, ezx drops privileges on itself (setgroups,
 // setgid, setuid) before exec'ing — the same technique gosu/su-exec use. This

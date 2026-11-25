@@ -90,3 +90,20 @@ func TestEnvList(t *testing.T) {
 		t.Fatalf("List(unset, def) = %v, want [x]", got)
 	}
 }
+
+func TestEnvGetAndHas(t *testing.T) {
+	m := NewService()
+	t.Setenv("EZX_GET_SET", "hello")
+	if got := m.Get("EZX_GET_SET"); got != "hello" {
+		t.Errorf("Get(set) = %q, want hello", got)
+	}
+	if !m.Has("EZX_GET_SET") {
+		t.Error("Has(set) = false, want true")
+	}
+	if got := m.Get("EZX_GET_UNSET", "def"); got != "def" {
+		t.Errorf("Get(unset, def) = %q, want def", got)
+	}
+	if m.Has("EZX_GET_UNSET") {
+		t.Error("Has(unset) = true, want false")
+	}
+}

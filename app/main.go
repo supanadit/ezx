@@ -28,9 +28,9 @@ import (
 	"github.com/supanadit/ezx/internal/rest"
 	"github.com/supanadit/ezx/internal/script"
 	"github.com/supanadit/ezx/internal/terminal"
+	"github.com/supanadit/ezx/internal/workers"
 	"github.com/supanadit/ezx/logger"
 	ezxnet "github.com/supanadit/ezx/net"
-	"github.com/supanadit/ezx/orchestrator"
 	"github.com/supanadit/ezx/pkg/exit"
 	"github.com/supanadit/ezx/pkg/logging"
 	"github.com/supanadit/ezx/pkg/scriptengine"
@@ -71,13 +71,13 @@ func main() {
 			posix.NewAdapter,
 			func() *posix.Reaper { return reaper },
 			func() *echo.Echo { return echo.New() },
-			fx.Annotate(health.NewService, fx.As(new(orchestrator.HealthService)), fx.As(new(rest.HealthService))),
+			fx.Annotate(health.NewService, fx.As(new(workers.HealthService)), fx.As(new(rest.HealthService))),
 			provideProcessFactory,
 			provideScriptFactory,
 			provideRotatorFactory,
-			provideOrchestratorDeps,
+			provideSupervisorDeps,
 			env.NewService,
-			orchestrator.NewService,
+			workers.NewService,
 			scriptengine.NewRegistry,
 			// Scripting-language adapter: swap jsengine for a lua engine (and
 			// its fx.As target stays scriptengine.Engine) to change languages.
@@ -186,9 +186,9 @@ func registerRootCmd(rootCmd *cobra.Command, lc fx.Lifecycle) {
 }
 
 // provideProcessFactory provides the per-node process factory used by the
-// orchestrator.
-func provideProcessFactory(reaper *posix.Reaper) orchestrator.ProcessFactory {
-	return func(node domain.ProcessNode) orchestrator.NodeProcess {
+// supervisor.
+func provideProcessFactory(reaper *posix.Reaper) workers.ProcessFactory {
+	return func(node domain.ProcessNode) workers.NodeProcess {
 		return posix.NewProcessRepository(node, reaper)
 	}
 }
@@ -202,16 +202,16 @@ func provideScriptFactory(reaper *posix.Reaper) func(domain.ProcessNode) script.
 }
 
 // provideRotatorFactory provides the per-node app-owned log rotator used by the
-// orchestrator for nodes that set logRotate.
-func provideRotatorFactory(log logging.Logger) orchestrator.RotatorFactory {
-	return func() orchestrator.RotationSession { return posix.NewRotator(log) }
+// supervisor for nodes that set logRotate.
+func provideRotatorFactory(log logging.Logger) workers.RotatorFactory {
+	return func() workers.RotationSession { return posix.NewRotator(log) }
 }
 
-// provideOrchestratorDeps satisfies the supervisor's driven-side ports with the
+// provideSupervisorDeps satisfies the supervisor's driven-side ports with the
 // single OS adapter. Every port is the same concrete adapter, wired here (the
 // composition root) as the only place that knows the concrete type.
-func provideOrchestratorDeps(a *posix.Adapter) orchestrator.Deps {
-	return orchestrator.Deps{
+func provideSupervisorDeps(a *posix.Adapter) workers.Deps {
+	return workers.Deps{
 		Files:   a,
 		Args:    a,
 		Exec:    a,
@@ -226,7 +226,7 @@ func provideChainService() script.ChainService { return chain.NewService() }
 // wireLogRotator installs the rotation factory on the supervisor. It is a
 // setter (not a constructor parameter) so existing construction sites are
 // unaffected when a node does not use logRotate.
-func wireLogRotator(s *orchestrator.Service, f orchestrator.RotatorFactory) {
+func wireLogRotator(s *workers.Service, f workers.RotatorFactory) {
 	s.SetRotator(f)
 }
 
@@ -236,8 +236,8 @@ func registerHostModules(
 	ctx context.Context,
 	log logging.Logger,
 	factory func(domain.ProcessNode) script.ProcessHandle,
-	orch *orchestrator.Service,
-	ready orchestrator.HealthService,
+	sup *workers.Service,
+	ready workers.HealthService,
 	adapter *posix.Adapter,
 	envSvc *env.Service,
 	e *echo.Echo,
@@ -258,10 +258,10 @@ func registerHostModules(
 			Execer:       adapter.Exec,
 			Editors:      editor.NewService(adapter),
 			Probes:       adapter,
-			Chain:        orch,
+			Chain:        sup,
 			ChainService: chain.NewService(),
 			Ready:        ready,
-			Sched:        orch,
+			Sched:        sup,
 			Callbacks:    b.Invoker(),
 			Gate:         b.Gate(),
 		})

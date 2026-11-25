@@ -1,6 +1,6 @@
 package domain
 
-// orchestrator always works on the normalized flat form.
+// supervisor always works on the normalized flat form.
 type ProcessChain struct {
 	// Nodes is the canonical flat form: every node, in declaration order.
 	// Edges are name references; the graph must be acyclic.
@@ -24,6 +24,6 @@ type ProcessChain struct {
 
 	// Roots is the legacy tree form. Deprecated for direct construction:
 	// Normalized flattens Roots/Children into Nodes. The script delivery layer
-	// always normalizes before handing the chain to the orchestrator.
+	// always normalizes before handing the chain to the supervisor.
 	Roots []ProcessNode
 }

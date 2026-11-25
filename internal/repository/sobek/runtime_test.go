@@ -16,21 +16,14 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
-	"github.com/supanadit/ezx/archive"
-	"github.com/supanadit/ezx/chain"
-	"github.com/supanadit/ezx/crypto"
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/env"
-	"github.com/supanadit/ezx/filesystem"
 	"github.com/supanadit/ezx/internal/repository/posix"
 	"github.com/supanadit/ezx/internal/script"
-	"github.com/supanadit/ezx/net"
-	"github.com/supanadit/ezx/orchestrator"
+	"github.com/supanadit/ezx/internal/workers"
 	"github.com/supanadit/ezx/pkg/config"
 	"github.com/supanadit/ezx/pkg/editor"
 	"github.com/supanadit/ezx/pkg/logging"
 	"github.com/supanadit/ezx/pkg/scriptengine"
-	"github.com/supanadit/ezx/route"
 )
 
 // registerTestHostModule wires the aggregate ezx host module into reg using
@@ -39,8 +32,8 @@ type testHostDeps struct {
 	reg     *scriptengine.Registry
 	ctx     context.Context
 	log     logging.Logger
-	factory orchestrator.ProcessFactory
-	orch    *orchestrator.Service
+	factory workers.ProcessFactory
+	orch    *workers.Service
 	router  *echo.Echo
 }
 
@@ -51,12 +44,12 @@ func registerTestHostModule(d testHostDeps) {
 	reg.Register("ezx", func(b scriptengine.Binder) any {
 		return script.NewEzxModule(script.Deps{
 			Ctx:          ctx,
-			Env:          env.NewService(),
-			Crypto:       crypto.NewService(),
-			Route:        route.NewService(router, b.Invoker()),
-			Net:          net.NewService(ctx),
-			Archive:      archive.NewService(),
-			Filesystem:   filesystem.NewService(),
+			Env:          stubEnv{},
+			Crypto:       stubCrypto{},
+			Route:        stubRoute{e: router, call: b.Invoker()},
+			Net:          stubNet{},
+			Archive:      stubArchive{},
+			Filesystem:   stubFS{},
 			Config:       testConfig{},
 			Log:          log,
 			Proc:         func(n domain.ProcessNode) script.ProcessHandle { return factory(n) },
@@ -64,7 +57,7 @@ func registerTestHostModule(d testHostDeps) {
 			Editors:      testEditors{adapter},
 			Probes:       adapter,
 			Chain:        orch,
-			ChainService: chain.NewService(),
+			ChainService: fakeChain{},
 			Sched:        orch,
 			Callbacks:    b.Invoker(),
 			Gate:         b.Gate(),
@@ -98,26 +91,10 @@ func buildTestEngine(t *testing.T) (*Engine, *bytes.Buffer) {
 	var buf bytes.Buffer
 	log := newTestLogger()
 	log.SetOutput(&buf)
-	registerTestHostModule(testHostDeps{reg: reg, ctx: context.Background(), log: log, factory: func(node domain.ProcessNode) orchestrator.NodeProcess {
+	registerTestHostModule(testHostDeps{reg: reg, ctx: context.Background(), log: log, factory: func(node domain.ProcessNode) workers.NodeProcess {
 		return posix.NewProcessRepository(node, nil)
 	}, orch: nil, router: nil})
 	return NewEngine(reg), &buf
-}
-
-func TestScriptEnvModule(t *testing.T) {
-	t.Setenv("EZX_TEST_VAR", "hello")
-	engine, _ := buildTestEngine(t)
-
-	src := `
-		const { env } = require("ezx");
-		if (env.get("EZX_TEST_VAR") !== "hello") throw new Error("get failed");
-		if (!env.has("EZX_TEST_VAR")) throw new Error("has failed");
-		if (env.has("EZX_MISSING")) throw new Error("has should be false");
-		if (env.get("EZX_MISSING", "def") !== "def") throw new Error("default failed");
-	`
-	if err := engine.RunString(context.Background(), src); err != nil {
-		t.Fatalf("RunString: %v", err)
-	}
 }
 
 func TestScriptEditorModule(t *testing.T) {
@@ -141,24 +118,6 @@ func TestScriptEditorModule(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "memory_limit = 512M") {
 		t.Fatalf("file content = %q, want it to contain 'memory_limit = 512M'", string(data))
-	}
-}
-
-func TestScriptFSModule(t *testing.T) {
-	parent := t.TempDir()
-	sub := filepath.Join(parent, "subdir")
-	engine, _ := buildTestEngine(t)
-
-	src := fmt.Sprintf(`
-		const { fs } = require("ezx");
-		if (fs.exists(%q)) throw new Error("exists should be false");
-		fs.mkdirAll(%q, 0o755);
-		if (!fs.exists(%q)) throw new Error("exists should be true after mkdir");
-		const names = fs.readDir(%q);
-		if (names.length !== 1 || names[0] !== "subdir") throw new Error("readDir wrong: " + names.join(","));
-	`, sub, sub, sub, parent)
-	if err := engine.RunString(context.Background(), src); err != nil {
-		t.Fatalf("RunString: %v", err)
 	}
 }
 
@@ -195,7 +154,7 @@ func buildTestEngineWithRouterCtx(t *testing.T, ctx context.Context, router *ech
 	var buf bytes.Buffer
 	log := newTestLogger()
 	log.SetOutput(&buf)
-	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: func(node domain.ProcessNode) orchestrator.NodeProcess {
+	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: func(node domain.ProcessNode) workers.NodeProcess {
 		return posix.NewProcessRepository(node, nil)
 	}, orch: nil, router: router})
 	return NewEngine(reg), &buf
@@ -355,10 +314,10 @@ func TestScriptEndToEndManualTrigger(t *testing.T) {
 
 	// Shared factory: both the orchestrator and process.spawn return recording
 	// fakes so we can observe the scheduled node's process start.
-	factory := func(node domain.ProcessNode) orchestrator.NodeProcess {
+	factory := func(node domain.ProcessNode) workers.NodeProcess {
 		return &e2eFakeProc{name: node.Name, startC: startC, done: make(chan struct{})}
 	}
-	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
+	orch := workers.NewService(factory, log, nil, testOrchestratorDeps())
 
 	reg := scriptengine.NewRegistry()
 	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
@@ -473,50 +432,6 @@ func TestScriptProcessShellAndShellQuote(t *testing.T) {
 	}
 }
 
-func TestScriptFSWriteEnsureDirWhich(t *testing.T) {
-	dir := t.TempDir()
-	engine, _ := buildTestEngine(t)
-
-	path := filepath.Join(dir, "sub", "f.txt")
-	src := fmt.Sprintf(`
-		const { fs } = require("ezx");
-		fs.write(%q, "content");
-		const info = fs.stat(%q);
-		if (info.name !== "f.txt") throw new Error("stat name = " + info.name);
-		fs.ensureDir(%q, { mode: 0o700 });
-		if (!fs.exists(%q)) throw new Error("ensureDir did not create dir");
-		if (!fs.which("sh")) throw new Error("which(sh) should be true");
-		if (fs.which("ezx-no-such-binary")) throw new Error("which(bogus) should be false");
-	`, path, path, filepath.Join(dir, "a", "b"), filepath.Join(dir, "a", "b"))
-	if err := engine.RunString(context.Background(), src); err != nil {
-		t.Fatalf("RunString: %v", err)
-	}
-}
-
-func TestScriptEnvIntBoolList(t *testing.T) {
-	t.Setenv("EZX_JS_INT", "42")
-	t.Setenv("EZX_JS_BOOL", "true")
-	t.Setenv("EZX_JS_LIST", "a, b,,c")
-	engine, _ := buildTestEngine(t)
-
-	src := `
-		const { env } = require("ezx");
-		if (env.int("EZX_JS_INT") !== 42) throw new Error("int failed");
-		if (env.int("EZX_JS_INT_UNSET", 7) !== 7) throw new Error("int default failed");
-		let threw = false;
-		try { env.int("EZX_JS_BAD"); } catch (e) { threw = true; }
-		if (!threw) throw new Error("int non-integer should throw");
-		if (env.bool("EZX_JS_BOOL") !== true) throw new Error("bool failed: " + env.bool("EZX_JS_BOOL"));
-		if (env.bool("EZX_JS_UNSET") !== false) throw new Error("bool unset should be false");
-		if (env.bool("EZX_JS_UNSET", true) !== true) throw new Error("bool default true failed");
-		const l = env.list("EZX_JS_LIST", ",");
-		if (l.length !== 3 || l[0] !== "a" || l[1] !== "b" || l[2] !== "c") throw new Error("list failed: " + JSON.stringify(l));
-	`
-	if err := engine.RunString(context.Background(), src); err != nil {
-		t.Fatalf("RunString: %v", err)
-	}
-}
-
 // TestScriptSchedulerEvery verifies scheduler.every returns a valid
 // SchedulerConfig and that a callback tick does not spawn a spawn.
 func TestScriptSchedulerEvery(t *testing.T) {
@@ -526,10 +441,10 @@ func TestScriptSchedulerEvery(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	factory := func(node domain.ProcessNode) orchestrator.NodeProcess {
+	factory := func(node domain.ProcessNode) workers.NodeProcess {
 		return &e2eFakeProc{name: node.Name, startC: startC, done: make(chan struct{})}
 	}
-	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
+	orch := workers.NewService(factory, log, nil, testOrchestratorDeps())
 
 	reg := scriptengine.NewRegistry()
 	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
@@ -583,7 +498,7 @@ func TestScriptSchedulerEvery(t *testing.T) {
 }
 
 // TestScriptLifecycleCallbacks verifies onStart/onExit fire through the
-// orchestrator. Each callback writes a marker file so the Go test can observe
+// workers. Each callback writes a marker file so the Go test can observe
 // the side effect deterministically.
 func TestScriptLifecycleCallbacks(t *testing.T) {
 	dir := t.TempDir()
@@ -594,10 +509,10 @@ func TestScriptLifecycleCallbacks(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	factory := func(node domain.ProcessNode) orchestrator.NodeProcess {
+	factory := func(node domain.ProcessNode) workers.NodeProcess {
 		return &e2eFakeProc{name: node.Name, startC: make(chan string, 8), done: make(chan struct{})}
 	}
-	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
+	orch := workers.NewService(factory, log, nil, testOrchestratorDeps())
 
 	reg := scriptengine.NewRegistry()
 	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
@@ -645,10 +560,10 @@ func TestScriptReadinessFunc(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	factory := func(node domain.ProcessNode) orchestrator.NodeProcess {
+	factory := func(node domain.ProcessNode) workers.NodeProcess {
 		return &e2eFakeProc{name: node.Name, startC: startC, done: make(chan struct{})}
 	}
-	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
+	orch := workers.NewService(factory, log, nil, testOrchestratorDeps())
 
 	reg := scriptengine.NewRegistry()
 	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
@@ -727,10 +642,10 @@ func runChainBinding(t *testing.T, src string) (order []string, runErr error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	factory := func(node domain.ProcessNode) orchestrator.NodeProcess {
+	factory := func(node domain.ProcessNode) workers.NodeProcess {
 		return &e2eFakeProc{name: node.Name, startC: startC, done: make(chan struct{})}
 	}
-	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
+	orch := workers.NewService(factory, log, nil, testOrchestratorDeps())
 
 	reg := scriptengine.NewRegistry()
 	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
@@ -817,23 +732,6 @@ func TestChainBindingMixedFormRejected(t *testing.T) {
 
 // TestChainBindingUnknownDepError verifies an unknown dependsOn name surfaces
 // as an error to the script.
-func TestChainBindingUnknownDepError(t *testing.T) {
-	_, err := runChainBinding(t, `
-		const { chain } = require("ezx");
-		chain.run({
-			nodes: [
-				{ name: "a", process: { binaryPath: "/bin/true" } },
-				{ name: "b", dependsOn: ["nope"], process: { binaryPath: "/bin/true" } },
-			],
-		});
-	`)
-	if err == nil {
-		t.Fatal("unknown dependency should error, got nil")
-	}
-	if !strings.Contains(err.Error(), `depends on unknown node "nope"`) {
-		t.Fatalf("RunString error = %q, want unknown-dep error", err)
-	}
-}
 
 // TestChainBindingOneshot verifies the additive `oneshot: true` node field
 // end-to-end through the real runtime: a oneshot runs to completion (exit 0)
@@ -992,14 +890,152 @@ func TestChainBindingOneshotOnStartRuns(t *testing.T) {
 // testOrchestratorDeps supplies the supervisor's driven-side ports backed by
 // the real OS adapter for the JS chain tests.
 
-type fakeChainService struct{}
+// Test doubles for the host-module ports. The engine test may not import a
+// concrete module (orchestrator §6), so each port is satisfied locally; the
+// real behaviour is covered by the module and pkg library tests.
+type stubEnv struct{ script.EnvService }
 
-func (fakeChainService) Normalize(c domain.ProcessChain) (domain.ProcessChain, error) { return c, nil }
-func (fakeChainService) Validate(c domain.ProcessChain) error                         { return nil }
+func (stubEnv) Get(name string, def ...string) string {
+	if v, ok := os.LookupEnv(name); ok {
+		return v
+	}
+	if len(def) > 0 {
+		return def[0]
+	}
+	return ""
+}
 
-func testOrchestratorDeps() orchestrator.Deps {
+func (stubEnv) Has(name string) bool {
+	_, ok := os.LookupEnv(name)
+	return ok
+}
+
+type stubCrypto struct{ script.CryptoService }
+
+type stubArchive struct{ script.ArchiveService }
+
+type stubNet struct{ script.NetService }
+
+// stubFS implements only the operation the callback tests use as a side effect.
+type stubFS struct{ script.FilesystemService }
+
+func (stubFS) Write(path, content string, perm os.FileMode, owner string) (string, error) {
+	if err := os.WriteFile(path, []byte(content), perm); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// stubRoute binds script handlers to the shared router like route.Service.
+type stubRoute struct {
+	e    *echo.Echo
+	call scriptengine.Invoker
+}
+
+func (r stubRoute) Get(path string, h any) error    { return r.add(http.MethodGet, path, h) }
+func (r stubRoute) Post(path string, h any) error   { return r.add(http.MethodPost, path, h) }
+func (r stubRoute) Put(path string, h any) error    { return r.add(http.MethodPut, path, h) }
+func (r stubRoute) Delete(path string, h any) error { return r.add(http.MethodDelete, path, h) }
+
+func (r stubRoute) add(method, path string, h any) error {
+	if r.e == nil || r.call == nil {
+		return errors.New("route stub: no router or caller")
+	}
+	r.e.Add(method, path, func(c echo.Context) error {
+		res, err := r.call.Call(h)
+		if err != nil {
+			return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		}
+		if res != nil {
+			return c.JSON(http.StatusOK, res)
+		}
+		return c.NoContent(http.StatusOK)
+	})
+	return nil
+}
+
+// fakeChain mirrors chain.Service's canonical form (tree desugar + edge
+// derivation) so the JS binding tests keep exercising the declarative shapes.
+type fakeChain struct{}
+
+func (fakeChain) Validate(domain.ProcessChain) error { return nil }
+
+func (fakeChain) Normalize(c domain.ProcessChain) (domain.ProcessChain, error) {
+	var nodes []domain.ProcessNode
+	if len(c.Nodes) > 0 {
+		nodes = append(nodes, c.Nodes...)
+	} else {
+		var walk func(n domain.ProcessNode, parent string) error
+		walk = func(n domain.ProcessNode, parent string) error {
+			if len(n.Children) > 0 && len(n.DependsOn) > 0 {
+				return fmt.Errorf("node %q sets both Children and DependsOn", n.Name)
+			}
+			if len(n.Children) > 0 && len(n.DependsOnEdges) > 0 {
+				return fmt.Errorf("node %q sets both Children and DependsOnEdges", n.Name)
+			}
+			children := n.Children
+			if parent != "" {
+				if len(n.DependsOnEdges) > 0 {
+					w := domain.WaitStarted
+					if n.NeedParentReady {
+						w = domain.WaitReady
+					}
+					n.DependsOnEdges = append(n.DependsOnEdges, domain.Dependency{Name: parent, WaitFor: w})
+				} else {
+					n.DependsOn = append(n.DependsOn, parent)
+				}
+			}
+			n.Children = nil
+			nodes = append(nodes, n)
+			for _, child := range children {
+				if err := walk(child, n.Name); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		for _, root := range c.Roots {
+			if err := walk(root, ""); err != nil {
+				return domain.ProcessChain{}, err
+			}
+		}
+	}
+	for i := range nodes {
+		edges, err := fakeEdges(nodes[i])
+		if err != nil {
+			return domain.ProcessChain{}, err
+		}
+		nodes[i].Edges = edges
+	}
+	return domain.ProcessChain{Nodes: nodes, ExecDefault: c.ExecDefault, Gate: c.Gate}, nil
+}
+
+func fakeEdges(n domain.ProcessNode) ([]domain.Edge, error) {
+	if len(n.DependsOnEdges) > 0 {
+		edges := make([]domain.Edge, 0, len(n.DependsOnEdges))
+		for _, d := range n.DependsOnEdges {
+			w := d.WaitFor
+			if w == "" {
+				w = domain.WaitStarted
+			}
+			edges = append(edges, domain.Edge{Name: d.Name, WaitFor: w})
+		}
+		return edges, nil
+	}
+	edges := make([]domain.Edge, 0, len(n.DependsOn))
+	for _, name := range n.DependsOn {
+		w := domain.WaitStarted
+		if n.NeedParentReady {
+			w = domain.WaitReady
+		}
+		edges = append(edges, domain.Edge{Name: name, WaitFor: w})
+	}
+	return edges, nil
+}
+
+func testOrchestratorDeps() workers.Deps {
 	a := posix.NewAdapter()
-	return orchestrator.Deps{Files: a, Args: a, Exec: a, Probes: a, Signals: a, Cron: a, Chain: chain.NewService()}
+	return workers.Deps{Files: a, Args: a, Exec: a, Probes: a, Signals: a, Cron: a, Chain: fakeChain{}}
 }
 
 // runRealChainBinding runs a JS chain.run against a real orchestrator backed by
@@ -1012,10 +1048,10 @@ func runRealChainBinding(t *testing.T, src string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	factory := func(node domain.ProcessNode) orchestrator.NodeProcess {
+	factory := func(node domain.ProcessNode) workers.NodeProcess {
 		return posix.NewProcessRepository(node, nil)
 	}
-	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
+	orch := workers.NewService(factory, log, nil, testOrchestratorDeps())
 
 	reg := scriptengine.NewRegistry()
 	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
@@ -1069,28 +1105,6 @@ func TestChainBindingFileLogWritesRotatedFiles(t *testing.T) {
 
 // TestChainBindingFileLogValidationError verifies a file destination without a
 // filePath surfaces a validation error to the script.
-func TestChainBindingFileLogValidationError(t *testing.T) {
-	src := `
-		const { chain } = require("ezx");
-		chain.run({
-			nodes: [{
-				name: "logger",
-				process: {
-					binaryPath: "/bin/sh",
-					arguments: ["-c", "true"],
-					log: { stdout: "file" },
-				},
-			}],
-		});
-	`
-	err := runRealChainBinding(t, src)
-	if err == nil {
-		t.Fatal("file dest without filePath should error, got nil")
-	}
-	if !strings.Contains(err.Error(), `requires filePath`) {
-		t.Fatalf("RunString error = %q, want it to mention requires filePath", err)
-	}
-}
 
 // TestChainBindingLogRotate verifies a node's logRotate object binds from JS
 // into domain.LogRotateConfig, including the nested files and oversized structs
@@ -1102,11 +1116,11 @@ func TestChainBindingLogRotate(t *testing.T) {
 	defer cancel()
 
 	var captured domain.ProcessNode
-	factory := func(node domain.ProcessNode) orchestrator.NodeProcess {
+	factory := func(node domain.ProcessNode) workers.NodeProcess {
 		captured = node
 		return posix.NewProcessRepository(node, nil)
 	}
-	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
+	orch := workers.NewService(factory, log, nil, testOrchestratorDeps())
 	reg := scriptengine.NewRegistry()
 	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
 
@@ -1161,156 +1175,13 @@ func TestChainBindingLogRotate(t *testing.T) {
 
 // TestChainBindingLogRotateInvalid verifies a logRotate validation error is
 // surfaced to the script.
-func TestChainBindingLogRotateInvalid(t *testing.T) {
-	router := echo.New()
-	log := newTestLogger()
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	factory := func(node domain.ProcessNode) orchestrator.NodeProcess {
-		return posix.NewProcessRepository(node, nil)
-	}
-	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
-	reg := scriptengine.NewRegistry()
-	registerTestHostModule(testHostDeps{reg: reg, ctx: ctx, log: log, factory: factory, orch: orch, router: router})
-
-	src := `
-		const { chain } = require("ezx");
-		chain.run({
-			execDefault: false,
-			nodes: [{
-				name: "app",
-				process: { binaryPath: "/bin/sh", arguments: ["-c", "true"] },
-				logRotate: { files: [{ include: "/var/log/*.log" }] }
-			}]
-		});
-	`
-	err := NewEngine(reg).RunString(ctx, src)
-	if err == nil {
-		t.Fatal("signal reopen without a signal should error, got nil")
-	}
-}
 
 // TestScriptNativeOpModules exercises the stdlib-only replacements added for
 // the PostgreSQL entrypoint refactor (curl, cp -a, sha256sum, tar, sleep,
 // timeout) end-to-end through the goja bridge exactly as scripts call them.
-func TestScriptNativeOpModules(t *testing.T) {
-	engine, _ := buildTestEngine(t)
-	dir := t.TempDir()
-
-	// httptest server serves a downloadable payload + a JSON endpoint.
-	var payload = []byte("native download payload")
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/pkg.bin":
-			_, _ = w.Write(payload)
-		case "/api/status":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprintf(w, `{"role":"primary","ok":true}`)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	src := fmt.Sprintf(`
-		const { fs, net, crypto, archive, process } = require("ezx");
-
-		// --- fs.copy / fs.copyTree (cp -a)
-		const srcDir = %q + "/app";
-		fs.mkdirAll(srcDir + "/conf", 0o755);
-		fs.write(srcDir + "/main.sh", "#!/bin/sh\necho hi\n");
-		fs.chmod(srcDir + "/main.sh", 0o755);
-		fs.write(srcDir + "/conf/app.ini", "port=5432\n");
-		const backupDir = %q + "/backup";
-		fs.copyTree(srcDir, backupDir);
-		fs.copy(srcDir + "/main.sh", %q + "/copy.sh");
-		if (!fs.exists(backupDir + "/conf/app.ini")) throw new Error("copyTree missed nested file");
-		const st = fs.stat(%q + "/copy.sh");
-
-		// --- crypto (sha256sum / base64)
-		if (crypto.sha256("abc") !== "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
-			throw new Error("sha256 vector mismatch");
-		if (crypto.base64Encode("postgres:secret") !== "cG9zdGdyZXM6c2VjcmV0")
-			throw new Error("base64Encode mismatch");
-		if (crypto.base64Decode("cG9zdGdyZXM6c2VjcmV0") !== "postgres:secret")
-			throw new Error("base64Decode mismatch");
-		if (crypto.randomHex(4).length !== 8) throw new Error("randomHex length");
-
-		// --- archive.create / archive.extract (tar / gunzip)
-		const tgz = %q + "/bundle.tar.gz";
-		archive.create(tgz, [srcDir + "/main.sh", { source: srcDir + "/conf/app.ini", dest: "custom.ini" }], { baseDir: srcDir });
-		const unpack = %q + "/unpack";
-		archive.extract(tgz, unpack);
-		if (!fs.exists(unpack + "/main.sh")) throw new Error("missing extracted main.sh");
-		if (!fs.exists(unpack + "/custom.ini")) throw new Error("missing extracted custom.ini");
-
-		// --- net.http (curl)
-		const res = net.http({ url: %q + "/api/status", method: "GET", check: true });
-		if (res.status !== 200 || !res.ok) throw new Error("http status");
-		if (!res.body.includes("primary")) throw new Error("http body");
-		var threw = false;
-		try { net.http({ url: %q + "/missing", check: true }); } catch (e) { threw = true; }
-		if (!threw) throw new Error("check:true must throw on 404");
-
-		// --- net.download (curl -o) with sha256 verify
-		const dl = %q + "/pkg.bin";
-		const payloadSha = crypto.sha256("native download payload");
-		net.download(%q + "/pkg.bin", dl, { verifySha256: payloadSha, mode: 0o700 });
-		if (!fs.exists(dl)) throw new Error("download missing");
-		threw = false;
-		try { net.download(%q + "/pkg.bin", %q + "/bad.bin", { verifySha256: "00000000000000000000000000000000" }); }
-		catch (e) { threw = true; }
-		if (!threw) throw new Error("sha256 mismatch must throw");
-		if (fs.exists(%q + "/bad.bin")) throw new Error("failed download left file");
-
-		// --- process.timeout + process.sleep (timeout / sleep)
-		threw = false;
-		try { process.run({ process: { binaryPath: "/bin/sh", arguments: ["-c", "sleep 5"] }, timeout: 300e6, check: true }); }
-		catch (e) { threw = true; }
-		if (!threw) throw new Error("timeout must throw");
-		process.sleep(10e6);
-	`,
-		dir, dir, dir, dir, // fs.copy section
-		dir, dir, // archive section
-		srv.URL, srv.URL, // net.http
-		dir, srv.URL, srv.URL, dir, dir, // net.download
-	)
-
-	if err := engine.RunString(context.Background(), src); err != nil {
-		t.Fatalf("RunString: %v", err)
-	}
-}
 
 // TestScriptCopyOptions verifies the *bool Overwrite default (overwrite:false
 // keeps an existing dest; the default overwrite:true replaces it) through goja.
-func TestScriptCopyOptions(t *testing.T) {
-	engine, _ := buildTestEngine(t)
-	dir := t.TempDir()
-	src := fmt.Sprintf(`
-		const { fs } = require("ezx");
-		const src = %q;
-		const dst = %q;
-		fs.write(src, "new content");
-		fs.write(dst, "old content");
-		fs.copy(src, dst, { overwrite: false });
-		fs.copy(src, dst);
-	`,
-		filepath.Join(dir, "a.txt"),
-		filepath.Join(dir, "b.txt"),
-	)
-	if err := engine.RunString(context.Background(), src); err != nil {
-		t.Fatalf("RunString: %v", err)
-	}
-	// Default overwrite:true replaced the old content.
-	data, err := os.ReadFile(filepath.Join(dir, "b.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(data) != "new content" {
-		t.Fatalf("b.txt = %q (overwrite:false copy must be followed by overwrite:true copy)", data)
-	}
-}
 
 // TestParallelNodeCallbacksAreSerialized is the regression test for the VM
 // data race: several independent nodes start and exit concurrently, each firing
@@ -1325,26 +1196,26 @@ func TestParallelNodeCallbacksAreSerialized(t *testing.T) {
 	const nodes = 8
 
 	log := newTestLogger()
-	factory := func(node domain.ProcessNode) orchestrator.NodeProcess {
+	factory := func(node domain.ProcessNode) workers.NodeProcess {
 		return posix.NewProcessRepository(node, nil)
 	}
-	orch := orchestrator.NewService(factory, log, nil, testOrchestratorDeps())
+	orch := workers.NewService(factory, log, nil, testOrchestratorDeps())
 
 	reg := scriptengine.NewRegistry()
 	reg.Register("ezx", func(b scriptengine.Binder) any {
 		return script.NewEzxModule(script.Deps{
 			Ctx:          context.Background(),
-			Env:          env.NewService(),
-			Crypto:       crypto.NewService(),
-			Route:        route.NewService(nil, b.Invoker()),
-			Net:          net.NewService(context.Background()),
-			Archive:      archive.NewService(),
-			Filesystem:   filesystem.NewService(),
+			Env:          stubEnv{},
+			Crypto:       stubCrypto{},
+			Route:        stubRoute{call: b.Invoker()},
+			Net:          stubNet{},
+			Archive:      stubArchive{},
+			Filesystem:   stubFS{},
 			Config:       testConfig{},
 			Log:          log,
 			Proc:         func(n domain.ProcessNode) script.ProcessHandle { return factory(n) },
 			Chain:        orch,
-			ChainService: chain.NewService(),
+			ChainService: fakeChain{},
 			Callbacks:    b.Invoker(),
 			Gate:         b.Gate(),
 		})

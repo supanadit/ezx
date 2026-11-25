@@ -47,7 +47,7 @@ func (h *BootstrapHandler) bootstrapCmd() *cobra.Command {
 		Short: "Run a JavaScript bootstrap script",
 		Long: `Run a user-supplied JavaScript entrypoint script against the ezx
 host API (require("ezx")). The script can provision files, build arguments,
-spawn processes, and drive the orchestrator.`,
+spawn processes, and drive the supervisor.`,
 		Args: cobra.ExactArgs(1),
 		RunE: h.run,
 	}

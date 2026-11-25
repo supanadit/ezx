@@ -1,6 +1,6 @@
 // Package health implements the readiness/liveness use-case. The Service holds
 // the readiness state and contains no HTTP concern. The delivery layer
-// (internal/rest) exposes it, and the orchestrator drives it via SetReady.
+// (internal/rest) exposes it, and the supervisor drives it via SetReady.
 package health
 
 import "sync/atomic"

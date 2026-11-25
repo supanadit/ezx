@@ -14,7 +14,7 @@ type Dependency struct {
 
 // Edge is the canonical internal form of a dependency edge. Normalized derives
 // one per node from either DependsOn+NeedParentReady or DependsOnEdges; the
-// orchestrator consumes only canonical edges.
+// supervisor consumes only canonical edges.
 type Edge struct {
 	Name    string
 	WaitFor WaitMode

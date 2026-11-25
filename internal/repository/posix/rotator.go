@@ -2,7 +2,7 @@
 // process writes itself. It watches the configured log directories with
 // fsnotify and rotates a file when a write pushes it past its threshold, then
 // renames it and sends the configured reopen signal to the process. It
-// implements the rotator Port; the orchestrator starts one session per
+// implements the rotator Port; the supervisor starts one session per
 // node for the node's supervised lifetime.
 package posix
 
