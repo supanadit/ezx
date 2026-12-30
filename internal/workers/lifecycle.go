@@ -77,7 +77,7 @@ func (s *Service) runSingleNode(ctx context.Context, e *nodeEntry, co *coordinat
 	// A oneshot node runs its Process to completion instead of supervising it
 	// as a long-running service. On exit code 0 it signals started+ready+exited
 	// and its dependents start; on non-zero it fails (fatal unless Optional).
-	// Mutually exclusive with Exec/Scheduler/Health (validated in ValidateChain,
+	// Mutually exclusive with Exec/Scheduler/Health (validated in chain.Service.Validate,
 	// re-checked here defensively).
 	if node.Oneshot {
 		if node.Exec || node.Scheduler != nil || node.Health != nil {
@@ -188,10 +188,10 @@ func (s *Service) runSingleNode(ctx context.Context, e *nodeEntry, co *coordinat
 	// watcher lives for the node's supervised lifetime (its ctx is this node's
 	// context) and its target follows process restarts.
 	var rotate *liveTarget
-	if node.LogRotate != nil && s.rotatorFactory != nil {
+	if node.LogRotate != nil && s.deps.Rotator != nil {
 		rotate = &liveTarget{proc: proc}
 		go func() {
-			r := s.rotatorFactory()
+			r := s.deps.Rotator()
 			if r == nil {
 				return
 			}
@@ -206,6 +206,7 @@ func (s *Service) runSingleNode(ctx context.Context, e *nodeEntry, co *coordinat
 		sigs, ferr := s.deps.Signals.Resolve(node.ForwardSignals)
 		if ferr != nil {
 			s.log.Error("[%s] invalid forward signal: %v", node.Name, ferr)
+			_ = s.drain(ctx, proc, s.resolveShutdown(node))
 			return ferr
 		}
 		stop := s.deps.Signals.StartForwarder(ctx, proc.PID(), sigs)
@@ -232,19 +233,13 @@ func (s *Service) runSingleNode(ctx context.Context, e *nodeEntry, co *coordinat
 	// Wait for readiness before signaling ready to dependents that may need it.
 	// A JS-driven ReadinessFunc overrides the declarative Readiness probe; both
 	// then set the health/readiness state and fire OnReady identically.
-	if node.ReadinessFunc != nil {
-		ready := s.pollReadinessFunc(ctx, node, co)
-		s.reportReadiness(node, ready)
-		if node.Health != nil && s.health != nil {
-			s.health.SetReady(ready)
+	if node.ReadinessFunc != nil || node.Readiness != nil {
+		var ready bool
+		if node.ReadinessFunc != nil {
+			ready = s.pollReadinessFunc(ctx, node, co)
+		} else {
+			ready = s.awaitReadiness(ctx, node)
 		}
-		if ready {
-			if err := co.runCallback(node.Name, node.OnReady); err != nil {
-				s.log.Error("[%s] onReady failed: %v", node.Name, err)
-			}
-		}
-	} else if node.Readiness != nil {
-		ready := s.awaitReadiness(ctx, node)
 		s.reportReadiness(node, ready)
 		if node.Health != nil && s.health != nil {
 			s.health.SetReady(ready)

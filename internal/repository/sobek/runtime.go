@@ -118,7 +118,6 @@ func newVMGate(vm *sobek.Runtime) *vmGate {
 		vm:     vm,
 		gateCh: make(chan struct{}),
 	}
-	close(g.gateCh)
 	g.idle = sync.NewCond(&g.mu)
 	return g
 }
@@ -130,7 +129,7 @@ func (g *vmGate) Park() {
 	g.mu.Lock()
 	g.parkN++
 	if g.parkN == 1 {
-		g.gateCh = make(chan struct{})
+		close(g.gateCh)
 	}
 	g.mu.Unlock()
 }
@@ -140,9 +139,11 @@ func (g *vmGate) Park() {
 // script frame never resumes while a callback is still executing.
 func (g *vmGate) Unpark() {
 	g.mu.Lock()
-	if g.parkN > 0 {
-		g.parkN--
+	if g.parkN == 0 {
+		g.mu.Unlock()
+		return
 	}
+	g.parkN--
 	if g.parkN == 0 {
 		g.gateCh = make(chan struct{})
 		for g.inFlight > 0 {
@@ -207,7 +208,7 @@ func (g *vmGate) enter(fn any, args ...any) (any, error) {
 		g.idle.Broadcast()
 		g.mu.Unlock()
 	}()
-	return scriptengine.Invoke(g.vm, fn, args...)
+	return invoke(g.vm, fn, args...)
 }
 
 // Do runs fn inside the callback window, serialized with other callbacks, and
@@ -254,7 +255,7 @@ func (g *vmGate) isParked() bool {
 // while the script parks inside a blocking host call (see scriptengine.Gate).
 func (e *Engine) runSource(ctx context.Context, name, source string) error {
 	vm := sobek.New()
-	vm.SetFieldNameMapper(scriptengine.NewFieldNameMapper())
+	vm.SetFieldNameMapper(newFieldNameMapper())
 
 	// require("ezx/...") resolves to the registered host modules.
 	registry := require.NewRegistry(require.WithGlobalFolders())

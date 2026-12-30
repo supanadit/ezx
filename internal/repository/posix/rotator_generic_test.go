@@ -318,11 +318,11 @@ func TestEffectiveResolutions(t *testing.T) {
 	if got := effectiveSignal(group, override); got != "HUP" {
 		t.Errorf("signal override = %q, want HUP", got)
 	}
-	if got := effectiveMaxBytes(domain.LogRotateConfig{}, domain.LogRotateFile{}); got != rotateDefaultMaxBytes {
-		t.Errorf("maxBytes default = %d, want %d", got, rotateDefaultMaxBytes)
+	if got := effectiveMaxBytes(domain.LogRotateConfig{}, domain.LogRotateFile{}); got != defaultMaxBytes {
+		t.Errorf("maxBytes default = %d, want %d", got, defaultMaxBytes)
 	}
-	if got := effectiveMaxBackups(domain.LogRotateConfig{}, domain.LogRotateFile{}); got != rotateDefaultMaxBackups {
-		t.Errorf("maxBackups default = %d, want %d", got, rotateDefaultMaxBackups)
+	if got := effectiveMaxBackups(domain.LogRotateConfig{}, domain.LogRotateFile{}); got != defaultMaxBackups {
+		t.Errorf("maxBackups default = %d, want %d", got, defaultMaxBackups)
 	}
 }
 

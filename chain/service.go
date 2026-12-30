@@ -48,13 +48,13 @@ func (s *Service) Validate(chain domain.ProcessChain) error {
 			continue
 		}
 		if n.Exec {
-			return fmt.Errorf("oneshot node %q cannot combine domain.Oneshot with Exec", n.Name)
+			return fmt.Errorf("oneshot node %q cannot combine Oneshot with Exec", n.Name)
 		}
 		if n.Scheduler != nil {
-			return fmt.Errorf("oneshot node %q cannot combine domain.Oneshot with Scheduler", n.Name)
+			return fmt.Errorf("oneshot node %q cannot combine Oneshot with Scheduler", n.Name)
 		}
 		if n.Health != nil {
-			return fmt.Errorf("oneshot node %q cannot combine domain.Oneshot with Health", n.Name)
+			return fmt.Errorf("oneshot node %q cannot combine Oneshot with Health", n.Name)
 		}
 		if n.NeedParentReady {
 			return fmt.Errorf("oneshot node %q cannot set needParentReady", n.Name)
@@ -237,7 +237,7 @@ func validateLogRotate(n *domain.ProcessNode) error {
 		return fmt.Errorf("node %q: logRotate cannot combine with Exec (ezx gives up supervision and cannot signal the app to reopen)", n.Name)
 	}
 	if n.Oneshot {
-		return fmt.Errorf("node %q: logRotate cannot combine with domain.Oneshot (no long-running process to reopen)", n.Name)
+		return fmt.Errorf("node %q: logRotate cannot combine with Oneshot (no long-running process to reopen)", n.Name)
 	}
 	if n.Scheduler != nil {
 		return fmt.Errorf("node %q: logRotate cannot combine with Scheduler (each tick is a separate process)", n.Name)

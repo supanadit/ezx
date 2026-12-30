@@ -59,4 +59,7 @@ type Deps struct {
 	Signals SignalForwarder
 	Cron    CronParser
 	Chain   ChainService
+	// Rotator builds a per-node log-rotation session for nodes that set
+	// LogRotate. Nil disables the feature.
+	Rotator RotatorFactory
 }

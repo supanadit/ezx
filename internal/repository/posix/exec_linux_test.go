@@ -4,6 +4,9 @@ package posix
 
 import (
 	"os/exec"
+	osuser "os/user"
+	"slices"
+	"strconv"
 	"syscall"
 	"testing"
 
@@ -108,5 +111,49 @@ func TestResolveCred_Numeric(t *testing.T) {
 	uid, gid, err = resolveCred("1000", "")
 	if err != nil || uid != 1000 || gid != 1000 {
 		t.Fatalf("resolveCred(1000,\"\") = %d,%d,%v; want 1000,1000,nil", uid, gid, err)
+	}
+}
+
+func TestSupplementaryGroups(t *testing.T) {
+	// Empty user returns primaryGID only.
+	got, err := supplementaryGroups("", 42)
+	if err != nil || !slices.Equal(got, []int{42}) {
+		t.Fatalf("supplementaryGroups(\"\", 42) = %v, %v; want [42], nil", got, err)
+	}
+
+	// Unknown user falls back to primaryGID.
+	got, err = supplementaryGroups("ezx-nonexistent-user-xyz", 42)
+	if err != nil || !slices.Equal(got, []int{42}) {
+		t.Fatalf("supplementaryGroups(unknown, 42) = %v, %v; want [42], nil", got, err)
+	}
+
+	// Looking up the current user by name and by UID includes all reported groups
+	// (previously short-circuited to [primaryGID] when u.Uid == os.Getuid()) as well
+	// as the explicit primaryGID.
+	cur, err := osuser.Current()
+	if err != nil {
+		t.Skipf("osuser.Current unavailable: %v", err)
+	}
+	wantIDs, err := cur.GroupIds()
+	if err != nil {
+		t.Skipf("GroupIds unavailable: %v", err)
+	}
+	for _, lookup := range []string{cur.Username, cur.Uid} {
+		gids, err := supplementaryGroups(lookup, 99999)
+		if err != nil {
+			t.Fatalf("supplementaryGroups(%q, 99999): %v", lookup, err)
+		}
+		if !slices.Contains(gids, 99999) {
+			t.Fatalf("supplementaryGroups(%q, 99999) = %v; missing primaryGID 99999", lookup, gids)
+		}
+		for _, s := range wantIDs {
+			n, err := strconv.Atoi(s)
+			if err != nil {
+				continue
+			}
+			if !slices.Contains(gids, n) {
+				t.Fatalf("supplementaryGroups(%q, 99999) = %v; missing group %d", lookup, gids, n)
+			}
+		}
 	}
 }

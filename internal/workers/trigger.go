@@ -1,13 +1,13 @@
 package workers
 
-// Trigger machinery for scheduled nodes (moved from domain).
+// trigger coordinates manual/on-demand execution of a scheduled node.
 type trigger struct {
 	fire     chan struct{}
 	done     chan struct{}
 	inflight chan struct{}
 }
 
-// NewTrigger returns a Trigger that is live until done is closed. inflight is
+// newTrigger returns a trigger that is live until done is closed. inflight is
 // a 1-slot semaphore held while a tick runs; fire requests are dropped while
 // it is held (fire-and-forget, skip-if-in-flight).
 func newTrigger(done chan struct{}) *trigger {

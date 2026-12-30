@@ -6,9 +6,7 @@ import (
 	"github.com/supanadit/ezx/domain"
 )
 
-// Readiness is the local Port for flipping the process readiness state. It is
-// satisfied structurally by *health.Service; declared here (R10) so delivery
-// never depends on a concrete service type.
+// ProbeChecker runs health and readiness checks (consumer-owned port).
 type ProbeChecker interface {
 	Check(ctx context.Context, p domain.Probe) (bool, error)
 	DiskFreePercent(path string) (int, error)
@@ -17,6 +15,9 @@ type ProbeChecker interface {
 	ZombieCount() int
 }
 
+// Readiness is the local Port for flipping the process readiness state. It is
+// satisfied structurally by *health.Service; declared here so delivery never
+// depends on a concrete service type.
 type Readiness interface {
 	// SetReady flips the readiness state.
 	SetReady(ready bool)

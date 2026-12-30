@@ -7,8 +7,8 @@ import (
 	"os"
 )
 
-// signalToGroup sends sig to the process group identified by pgid. On
-// non-Linux platforms this degrades to signaling the process directly.
+// signalToGroup is a no-op on non-Linux platforms; process-group forwarding
+// is a container (Linux) concern.
 func signalToGroup(_ int, sig os.Signal) error {
 	return nil
 }

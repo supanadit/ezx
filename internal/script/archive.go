@@ -1,4 +1,4 @@
-// archive.go — ezx.archive: native create/extract for tar, tar.gz, tar.zst,
+// archive.go — ezx.archive: native create/extract for tar, tar.gz, gz,
 // and zip archives (tar/gunzip replacements). Implemented with the Go standard
 // library only — no external programs.
 package script

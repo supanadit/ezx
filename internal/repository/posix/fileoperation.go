@@ -11,7 +11,6 @@ import (
 
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/pkg/env"
-	"github.com/supanadit/ezx/pkg/fsx"
 )
 
 // FileOperationApplier applies one declarative FileOperation to a target path.
@@ -35,15 +34,8 @@ func (FileOperationApplier) Apply(op domain.FileOperation, target string, permis
 			if err := executeOperation(op, opTarget, src); err != nil {
 				return err
 			}
-			if permission != 0 {
-				if err := os.Chmod(opTarget, permission); err != nil {
-					return err
-				}
-			}
-			if owner != "" {
-				if err := fsx.Chown(opTarget, owner); err != nil {
-					return err
-				}
+			if err := applyPermissionAndOwner(opTarget, permission, owner); err != nil {
+				return err
 			}
 			continue
 		}

@@ -1,4 +1,4 @@
-// Package archive creates and extracts tar, tar.gz, tar.zst and zip archives
+// Package archive creates and extracts tar, tar.gz, gz and zip archives
 // using only the Go standard library.
 package archive
 
@@ -125,7 +125,7 @@ func safeJoin(dest, entry string) (string, error) {
 	return target, nil
 }
 
-// extractTar extracts a tar stream (optionally gzip/zstd-decompressed).
+// extractTar extracts a tar stream (optionally gzip-decompressed).
 func extractTar(r io.Reader, dest string, opts ExtractOptions) error {
 	tr := tar.NewReader(r)
 	for {

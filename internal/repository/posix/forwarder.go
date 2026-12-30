@@ -6,7 +6,7 @@ import (
 	"os/signal"
 	"sync"
 
-	"github.com/supanadit/ezx/internal/repository"
+	"github.com/supanadit/ezx/pkg/signals"
 )
 
 // signalForwardError reports an unrecognized signal name.
@@ -18,12 +18,12 @@ func (e signalForwardError) Error() string { return "unknown signal name: " + e.
 // An empty input returns the default set.
 func ResolveForwardSignals(names []string) ([]os.Signal, error) {
 	if len(names) == 0 {
-		return repository.ForwardSignalSet, nil
+		return signals.ForwardSet, nil
 	}
 	seen := map[os.Signal]bool{}
 	var out []os.Signal
 	for _, n := range names {
-		sig, ok := repository.SignalName(n)
+		sig, ok := signals.Parse(n)
 		if !ok {
 			return nil, signalForwardError{Name: n}
 		}
@@ -54,6 +54,7 @@ func NewForwarder(pgid int, sigs []os.Signal) *Forwarder {
 func (f *Forwarder) Start(ctx context.Context) {
 	signal.Notify(f.ch, f.sigs...)
 	go func() {
+		defer signal.Stop(f.ch)
 		for {
 			select {
 			case <-ctx.Done():

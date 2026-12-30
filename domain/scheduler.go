@@ -41,8 +41,3 @@ type SchedulerConfig struct {
 	// scheduler.every. It must be short and non-blocking.
 	Tick func()
 }
-
-// Trigger is a handle to fire a scheduled node's tick action immediately,
-// outside its cron schedule (e.g. from a user-defined API route). It is safe
-// to call concurrently with the node's ticker loop; calls are serialized
-// per-node so at most one tick is in-flight at a time.

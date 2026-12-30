@@ -114,21 +114,21 @@ func TestValidateChain(t *testing.T) {
 			chain: domain.ProcessChain{Nodes: []domain.ProcessNode{
 				{Name: "a", Oneshot: true, Exec: true},
 			}},
-			wantErr: `oneshot node "a" cannot combine domain.Oneshot with Exec`,
+			wantErr: `oneshot node "a" cannot combine Oneshot with Exec`,
 		},
 		{
 			name: "oneshot + scheduler rejected",
 			chain: domain.ProcessChain{Nodes: []domain.ProcessNode{
 				{Name: "a", Oneshot: true, Scheduler: &domain.SchedulerConfig{}},
 			}},
-			wantErr: `oneshot node "a" cannot combine domain.Oneshot with Scheduler`,
+			wantErr: `oneshot node "a" cannot combine Oneshot with Scheduler`,
 		},
 		{
 			name: "oneshot + health rejected",
 			chain: domain.ProcessChain{Nodes: []domain.ProcessNode{
 				{Name: "a", Oneshot: true, Health: &domain.HealthConfig{}},
 			}},
-			wantErr: `oneshot node "a" cannot combine domain.Oneshot with Health`,
+			wantErr: `oneshot node "a" cannot combine Oneshot with Health`,
 		},
 		{
 			name: "oneshot + needParentReady rejected",
@@ -355,7 +355,7 @@ func TestValidateChainLogRotate(t *testing.T) {
 		{
 			name:    "oneshot node rejected",
 			node:    domain.ProcessNode{Name: "a", Oneshot: true, LogRotate: &domain.LogRotateConfig{FilePath: "/a.log", Signal: "USR1"}},
-			wantErr: "cannot combine with domain.Oneshot",
+			wantErr: "cannot combine with Oneshot",
 		},
 		{
 			name:    "scheduler node rejected",

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/supanadit/ezx/pkg/logging"
 )
@@ -27,6 +28,7 @@ const (
 
 // Service writes leveled text to an io.Writer (defaults to stderr).
 type Service struct {
+	mu    sync.Mutex
 	out   io.Writer
 	level logging.Level
 }
@@ -37,18 +39,29 @@ func NewService() *Service {
 }
 
 // SetLevel configures the minimum emitted level.
-func (s *Service) SetLevel(level logging.Level) { s.level = level }
+func (s *Service) SetLevel(level logging.Level) {
+	s.mu.Lock()
+	s.level = level
+	s.mu.Unlock()
+}
 
 // SetOutput overrides the destination writer.
-func (s *Service) SetOutput(w io.Writer) { s.out = w }
+func (s *Service) SetOutput(w io.Writer) {
+	s.mu.Lock()
+	s.out = w
+	s.mu.Unlock()
+}
 
 func (s *Service) logf(level logging.Level, format string, args ...any) {
-	if !s.Enabled(level) {
+	s.mu.Lock()
+	if !enabledAt(s.level, level) {
+		s.mu.Unlock()
 		return
 	}
+	out := s.out
 	// When no args are supplied, treat the message as a literal string rather
-	// than a Sprintf format — otherwise configs containing "%" (e.g. a postgres
-	// archive_command with "%p") render as "%!p(MISSING)" in logs.
+	// than a Sprintf format — otherwise configs containing "%" (e.g. a
+	// command template with "%p") render as "%!p(MISSING)" in logs.
 	var line string
 	if len(args) == 0 {
 		line = format
@@ -58,7 +71,8 @@ func (s *Service) logf(level logging.Level, format string, args ...any) {
 	if !strings.HasSuffix(line, "\n") {
 		line += "\n"
 	}
-	fmt.Fprintf(s.out, "[%s] %s", level, line)
+	fmt.Fprintf(out, "[%s] %s", level, line)
+	s.mu.Unlock()
 }
 
 // Debug emits a debug-level message.
@@ -75,15 +89,32 @@ func (s *Service) Error(format string, args ...any) { s.logf(logging.LevelError,
 
 // Enabled reports whether the given level is emitted at the current threshold.
 func (s *Service) Enabled(level logging.Level) bool {
-	order := map[logging.Level]int{
-		logging.LevelDebug: 0,
-		logging.LevelInfo:  1,
-		logging.LevelWarn:  2,
-		logging.LevelError: 3,
-	}
-	cur, ok := order[s.level]
+	s.mu.Lock()
+	cur := s.level
+	s.mu.Unlock()
+	return enabledAt(cur, level)
+}
+
+func enabledAt(current, target logging.Level) bool {
+	curRank, ok := levelRank(current)
 	if !ok {
-		cur = order[logging.LevelInfo]
+		curRank = 1 // LevelInfo
 	}
-	return order[level] >= cur
+	targetRank, _ := levelRank(target)
+	return targetRank >= curRank
+}
+
+func levelRank(level logging.Level) (int, bool) {
+	switch level {
+	case logging.LevelDebug:
+		return 0, true
+	case logging.LevelInfo:
+		return 1, true
+	case logging.LevelWarn:
+		return 2, true
+	case logging.LevelError:
+		return 3, true
+	default:
+		return 0, false
+	}
 }

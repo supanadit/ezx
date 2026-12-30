@@ -7,12 +7,12 @@ import (
 	"os/exec"
 
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/internal/repository"
+	"github.com/supanadit/ezx/pkg/env"
 )
 
 // BuildProcessEnv is platform-agnostic; the driver reuses it.
 func BuildProcessEnv(parentEnv []string, p domain.Process) ([]string, error) {
-	base, err := repository.Filter(parentEnv, p.FilterEnv, p.FilterEnvPattern)
+	base, err := env.Filter(parentEnv, p.FilterEnv, p.FilterEnvPattern)
 	if err != nil {
 		return nil, err
 	}

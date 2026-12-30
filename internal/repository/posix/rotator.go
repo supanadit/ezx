@@ -17,7 +17,6 @@ import (
 	"github.com/fsnotify/fsnotify"
 
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/internal/repository"
 	"github.com/supanadit/ezx/pkg/logging"
 	"github.com/supanadit/ezx/pkg/logrotate"
 )
@@ -46,7 +45,7 @@ func (r *Rotator) Run(ctx context.Context, cfg domain.LogRotateConfig, target lo
 	if target == nil {
 		return nil
 	}
-	if len(repository.IncludePatterns(cfg)) == 0 {
+	if len(includePatterns(cfg)) == 0 {
 		return nil
 	}
 
@@ -117,7 +116,7 @@ func (r *Rotator) Run(ctx context.Context, cfg domain.LogRotateConfig, target lo
 		pollC = ticker.C
 	}
 
-	r.log.Info("logRotate: watching %d pattern(s) in %d dir(s)", len(repository.IncludePatterns(cfg)), len(watchDirs(cfg)))
+	r.log.Info("logRotate: watching %d pattern(s) in %d dir(s)", len(includePatterns(cfg)), len(watchDirs(cfg)))
 
 	for {
 		select {
@@ -186,7 +185,7 @@ func (r *Rotator) relevant(cfg domain.LogRotateConfig, name string) bool {
 	if excluded(cfg.Exclude, name) {
 		return false
 	}
-	for _, inc := range repository.IncludePatterns(cfg) {
+	for _, inc := range includePatterns(cfg) {
 		if pathMatch(inc, name) {
 			return true
 		}
@@ -199,7 +198,7 @@ func (r *Rotator) relevant(cfg domain.LogRotateConfig, name string) bool {
 func watchDirs(cfg domain.LogRotateConfig) []string {
 	seen := map[string]bool{}
 	var out []string
-	for _, inc := range repository.IncludePatterns(cfg) {
+	for _, inc := range includePatterns(cfg) {
 		dir := filepath.Dir(inc)
 		if abs, err := filepath.Abs(dir); err == nil {
 			dir = abs

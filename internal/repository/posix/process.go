@@ -19,15 +19,16 @@ const (
 	captureMarker   = "\n[ezx: output truncated at 1MiB]\n"
 )
 
-// ProcessRepository is the local-OS process.ProcessRepository Port: a per-node
-// handle to one process. Tree-walk and lifecycle orchestration live elsewhere.
+// ProcessRepository is the local-OS handle to a single process. Tree-walk and
+// lifecycle orchestration live in internal/workers.
 type ProcessRepository struct {
-	node   domain.ProcessNode
-	cmd    *exec.Cmd
-	done   chan struct{}
-	start  bool
-	reaper *Reaper
-	code   int
+	node       domain.ProcessNode
+	cmd        *exec.Cmd
+	done       chan struct{}
+	start      bool
+	reaper     *Reaper
+	usedReaper bool
+	code       int
 
 	// doneMu guards doneClosed (closed exactly once by closeDoneOnce).
 	doneMu     sync.Mutex
@@ -58,11 +59,18 @@ func NewProcessRepository(node domain.ProcessNode, reaper *Reaper) *ProcessRepos
 // FilterEnv/FilterEnvPattern to the supplied parent environment, then appends
 // its additive Environment entries. Arguments are supplied by the caller (the
 // supervisor), so this stays a thin one-process adapter.
-func (s *ProcessRepository) Start(ctx context.Context, env []string, lc domain.LogConfig) error {
+func (s *ProcessRepository) Start(ctx context.Context, env []string, lc domain.LogConfig) (retErr error) {
 	if s.start {
 		return nil
 	}
 	s.start = true
+	launched := false
+	defer func() {
+		if retErr != nil && !launched {
+			s.closeFileWriters()
+			s.closeDoneOnce()
+		}
+	}()
 
 	// A callback-only node has no process: oneshot marks it done at once, a
 	// regular node stays blocked (keepalive).
@@ -114,17 +122,20 @@ func (s *ProcessRepository) Start(ctx context.Context, env []string, lc domain.L
 	cmd.Stdout, cmd.Stderr = out, errOut
 
 	if err := cmd.Start(); err != nil {
-		s.closeFileWriters()
-		close(s.done)
 		return err
 	}
+	launched = true
 	s.cmd = cmd
 
 	// Reap through the shared reaper when available (avoids racing wait4), else
 	// a local cmd.Wait. Writers close before done fires so Wait() sees them
 	// drained; the pipe-backed writer keeps the fd out of the child.
+	var ch chan procExit
 	if s.reaper != nil {
-		ch := s.reaper.Register(cmd.Process.Pid)
+		ch = s.reaper.Register(cmd.Process.Pid)
+	}
+	if ch != nil {
+		s.usedReaper = true
 		go func() {
 			exit, ok := <-ch
 			if ok {
@@ -164,14 +175,17 @@ func (s *ProcessRepository) streamWriter(lc domain.LogConfig, dest domain.LogDes
 		}
 		return os.Stdout, nil
 	default:
-		return os.Stderr, nil
+		if isStderr {
+			return os.Stderr, nil
+		}
+		return os.Stdout, nil
 	}
 }
 
 // Wait blocks until the process exits and returns its exit code.
 func (s *ProcessRepository) Wait() (int, error) {
 	<-s.done
-	if s.reaper != nil {
+	if s.usedReaper {
 		// The reaper recorded the authoritative exit code (it reaps via
 		// wait4). ProcessState is unpopulated because cmd.Wait was never
 		// called, so fall back to s.code rather than ExitCode() which would

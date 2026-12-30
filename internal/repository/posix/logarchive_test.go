@@ -1,8 +1,6 @@
-package repository
+package posix
 
 import (
-	"compress/gzip"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -10,24 +8,6 @@ import (
 )
 
 func itoa(i int) string { return strconv.Itoa(i) }
-
-func gunzip(t *testing.T, path string) string {
-	t.Helper()
-	f, err := os.Open(path)
-	if err != nil {
-		t.Fatalf("open gz %q: %v", path, err)
-	}
-	defer f.Close()
-	zr, err := gzip.NewReader(f)
-	if err != nil {
-		t.Fatalf("gzip reader %q: %v", path, err)
-	}
-	b, err := io.ReadAll(zr)
-	if err != nil {
-		t.Fatalf("read gz %q: %v", path, err)
-	}
-	return string(b)
-}
 
 // TestParseBackup covers the numbered-backup name parser, including the
 // compressed form and the names it must reject.
@@ -65,7 +45,7 @@ func TestShiftAndRename(t *testing.T) {
 	write(t, path+".2", "two")
 	write(t, path+".3.gz", "three") // a gap at the compressed .1 is fine
 
-	archive, err := ShiftAndRename(path)
+	archive, err := shiftAndRename(path)
 	if err != nil {
 		t.Fatalf("ShiftAndRename: %v", err)
 	}
@@ -96,7 +76,7 @@ func TestCompressArchiveRoundTrip(t *testing.T) {
 	path := filepath.Join(dir, "app.log.1")
 	write(t, path, "hello archive")
 
-	gz, err := CompressArchive(path)
+	gz, err := compressArchive(path)
 	if err != nil {
 		t.Fatalf("CompressArchive: %v", err)
 	}
@@ -121,7 +101,7 @@ func TestPruneBackups(t *testing.T) {
 	}
 	write(t, path+".3.gz", "x")
 
-	if err := PruneBackups(path, 2); err != nil {
+	if err := pruneBackups(path, 2); err != nil {
 		t.Fatalf("PruneBackups: %v", err)
 	}
 	for i := 1; i <= 2; i++ {
@@ -139,8 +119,8 @@ func TestPruneBackups(t *testing.T) {
 	}
 
 	write(t, path+".9", "x")
-	if err := PruneBackups(path, -1); err != nil {
-		t.Fatalf("PruneBackups(-1): %v", err)
+	if err := pruneBackups(path, -1); err != nil {
+		t.Fatalf("pruneBackups(-1): %v", err)
 	}
 	if _, err := os.Stat(path + ".9"); err != nil {
 		t.Fatalf(".9 should be kept with unlimited backups: %v", err)
@@ -153,7 +133,7 @@ func TestKeepTail(t *testing.T) {
 	path := filepath.Join(dir, "legacy.log")
 	write(t, path, "0123456789ABCDEF")
 
-	if err := KeepTail(path, 6); err != nil {
+	if err := keepTail(path, 6); err != nil {
 		t.Fatalf("KeepTail: %v", err)
 	}
 	if got := read(t, path); got != "ABCDEF" {
@@ -162,7 +142,7 @@ func TestKeepTail(t *testing.T) {
 
 	// A file already smaller than the keep size is untouched.
 	write(t, path, "short")
-	if err := KeepTail(path, 100); err != nil {
+	if err := keepTail(path, 100); err != nil {
 		t.Fatalf("KeepTail small: %v", err)
 	}
 	if got := read(t, path); got != "short" {
@@ -177,7 +157,7 @@ func TestCopyTruncate(t *testing.T) {
 	path := filepath.Join(dir, "app.log")
 	write(t, path, "0123456789")
 
-	archive, err := CopyTruncate(path, 0)
+	archive, err := copyTruncate(path, 0)
 	if err != nil {
 		t.Fatalf("CopyTruncate: %v", err)
 	}
@@ -196,7 +176,7 @@ func TestCopyTruncateTail(t *testing.T) {
 	path := filepath.Join(dir, "legacy.log")
 	write(t, path, "0123456789")
 
-	archive, err := CopyTruncate(path, 4)
+	archive, err := copyTruncate(path, 4)
 	if err != nil {
 		t.Fatalf("CopyTruncate tail: %v", err)
 	}
@@ -214,7 +194,7 @@ func TestCompressArchiveEmpty(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "empty.log.1")
 	write(t, path, "")
-	gz, err := CompressArchive(path)
+	gz, err := compressArchive(path)
 	if err != nil {
 		t.Fatalf("CompressArchive empty: %v", err)
 	}

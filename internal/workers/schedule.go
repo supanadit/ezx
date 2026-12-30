@@ -102,7 +102,7 @@ func (s *Service) runScheduled(ctx context.Context, node domain.ProcessNode) err
 	select {
 	case <-ctx.Done():
 		return nil
-	case <-time.After(cfg.InitialDelay):
+	case <-s.sleep(cfg.InitialDelay):
 	case <-trigger.C(): // a manual trigger during the initial delay fires early
 		return s.runTick(tickDeps{ctx: ctx, node: node, shutdown: shutdown, env: env, lc: lc})
 	}
@@ -127,7 +127,7 @@ func (s *Service) runScheduled(ctx context.Context, node domain.ProcessNode) err
 				// timer fired slightly early (clock); recompute on next pass.
 				continue
 			}
-			if time.Since(lastRun) < minInterval {
+			if !lastRun.IsZero() && s.now().Sub(lastRun) < minInterval {
 				continue
 			}
 			if err := s.runTick(tickDeps{ctx: ctx, node: node, shutdown: shutdown, env: env, lc: lc}); err != nil {
@@ -135,7 +135,7 @@ func (s *Service) runScheduled(ctx context.Context, node domain.ProcessNode) err
 			}
 			lastRun = s.now()
 		case <-trigger.C():
-			if time.Since(lastRun) < minInterval {
+			if !lastRun.IsZero() && s.now().Sub(lastRun) < minInterval {
 				continue
 			}
 			if err := s.runTick(tickDeps{ctx: ctx, node: node, shutdown: shutdown, env: env, lc: lc}); err != nil {
@@ -191,11 +191,11 @@ func (s *Service) runTick(d tickDeps) error {
 	}
 
 	proc := s.proc(node)
-	s.log.Info("[%s] tick starting (pid=%d)", node.Name, proc.PID())
 	if err := proc.Start(ctx, env, lc); err != nil {
 		s.log.Error("[%s] tick start failed: %v", node.Name, err)
 		return err
 	}
+	s.log.Info("[%s] tick starting (pid=%d)", node.Name, proc.PID())
 
 	// Run the tick to completion, applying per-tick restart.
 	retries := 0
@@ -221,7 +221,7 @@ func (s *Service) runTick(d tickDeps) error {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-time.After(backoff):
+			case <-s.sleep(backoff):
 			}
 			proc = s.proc(node)
 			if err := proc.Start(ctx, env, lc); err != nil {

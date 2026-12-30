@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/internal/repository"
 )
 
 var probeHTTPClient = &http.Client{Timeout: 5 * time.Second}
@@ -171,20 +170,20 @@ func checkHTTP(ctx context.Context, probe domain.Probe) (bool, error) {
 // DiskFreePercent reports the free-space percentage of the filesystem holding
 // path.
 func (a *Adapter) DiskFreePercent(path string) (int, error) {
-	return repository.DiskFreePercent(path)
+	return diskFreePercent(path)
 }
 
 // DiskFreeMB reports free megabytes on the filesystem holding path.
 func (a *Adapter) DiskFreeMB(path string) (int, error) {
-	return repository.DiskFreeMB(path)
+	return diskFreeMB(path)
 }
 
 // ProcessRunning reports whether a process matching name is running.
 func (a *Adapter) ProcessRunning(name string) bool {
-	return repository.ProcessRunning(name)
+	return processRunning(name)
 }
 
 // ZombieCount reports the number of zombie processes.
 func (a *Adapter) ZombieCount() int {
-	return repository.ZombieCount()
+	return zombieCount()
 }

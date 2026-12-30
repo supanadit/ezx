@@ -11,10 +11,10 @@ import (
 )
 
 // apiSurface describes one script-visible object and the exact method names it
-// must expose. Method names are written as goja renders them: every exported
-// Go method is lowercased via lowerName (FS→fs, TCP→tcp, SetReady→setReady),
-// so scripts call `fs.ensureDir`, `probe.tcp`, `scheduler.every`, NOT the Go
-// `EnsureDir`/`TCP`/`Every` forms.
+// must expose. Method names are written as the sobek field mapper renders them:
+// every exported Go method is lowercased via lowerName (FS→fs, TCP→tcp,
+// SetReady→setReady), so scripts call `fs.ensureDir`, `probe.tcp`,
+// `scheduler.every`, NOT the Go `EnsureDir`/`TCP`/`Every` forms.
 //
 // INTENTIONAL API CHANGE → update this list + bump the minor version. This is
 // the lock on the public require("ezx") surface: a future refactor that renames
@@ -85,7 +85,7 @@ type apiSurface struct {
 
 // subObjectSurfaces are script-visible objects returned by module methods
 // (editor.open, process.spawn, config.builder). They are part of the public
-// require("ezx") surface, so they are locked down alongside the 13 modules.
+// require("ezx") surface, so they are locked down alongside the 16 modules.
 // INTENTIONAL API CHANGE → update this list + bump the minor version.
 var subObjectSurfaces = []apiSurface{
 	{name: "editor.open() → FileEditor", typ: reflect.TypeOf(&FileEditor{}), methods: []string{
@@ -110,9 +110,9 @@ var subObjectSurfaces = []apiSurface{
 }
 
 // TestApiSurface locks down the script-visible require("ezx") API surface. It
-// reflects over EzxModule's struct fields (module names from their goja tags)
-// and over each module's exported methods (lowercased, matching the goja field
-// mapper in internal/repository/sobek/helper.go). If any expected binding is
+// reflects over EzxModule's struct fields (module names from their `goja` tags)
+// and over each module's exported methods (lowercased, matching the field
+// mapper in internal/repository/sobek/binding.go). If any expected binding is
 // removed or renamed, the test fails with a clear message.
 func TestApiSurface(t *testing.T) {
 	// Resolve each sub-module's backing type from EzxModule's fields.
@@ -185,9 +185,9 @@ func TestLogConfigFieldSurface(t *testing.T) {
 	}
 }
 
-// lowerName mirrors internal/repository/sobek.helper.lowerName exactly so the test
-// asserts the same script-visible names goja produces: lower-casing a leading
-// acronym (FS→fs, TCP→tcp) or the first letter of a camelCase name.
+// lowerName mirrors internal/repository/sobek.lowerName without importing the
+// engine adapter into internal/script: lower-casing an all-caps identifier
+// (FS→fs, TCP→tcp) or the first letter of a camelCase name.
 func lowerName(s string) string {
 	if s == "" {
 		return s

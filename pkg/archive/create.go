@@ -1,4 +1,4 @@
-// Package archive creates and extracts tar, tar.gz, tar.zst and zip archives
+// Package archive creates and extracts tar, tar.gz, gz and zip archives
 // using only the Go standard library.
 package archive
 

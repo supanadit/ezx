@@ -54,12 +54,9 @@ type Service struct {
 	health HealthService
 
 	// deps holds the driven-side ports the supervisor consumes (file
-	// provisioning, argument building, exec, probes, signal forwarding, cron).
+	// provisioning, argument building, exec, probes, signal forwarding, cron,
+	// chain validation, and optional log rotation).
 	deps Deps
-
-	// rotatorFactory builds a per-node log-rotation session for nodes that set
-	// LogRotate. Nil disables the feature (the default; set via SetRotator).
-	rotatorFactory RotatorFactory
 
 	// now returns the current time. It is injectable so tests can drive the
 	// scheduler deterministically (e.g. jump to the next cron boundary)
@@ -106,14 +103,6 @@ func (s *Service) SetClock(now func() time.Time, sleep func(d time.Duration) <-c
 	if sleep != nil {
 		s.sleep = sleep
 	}
-}
-
-// SetRotator installs the factory used to rotate log files that nodes write
-// themselves (node.LogRotate). It is optional: when unset (or passed nil), a
-// node's LogRotate config is ignored. It is a setter rather than a constructor
-// parameter so existing construction sites stay unchanged.
-func (s *Service) SetRotator(f RotatorFactory) {
-	s.rotatorFactory = f
 }
 
 // liveTarget is the logrotate.Target handed to a node's rotation session. It

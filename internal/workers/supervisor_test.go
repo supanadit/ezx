@@ -2169,7 +2169,7 @@ func TestLogRotateSessionStarted(t *testing.T) {
 	procs["app"].delay = 200 * time.Millisecond
 	svc := newTestService(procs)
 	fr := &fakeRotator{called: make(chan domain.LogRotateConfig, 1)}
-	svc.SetRotator(func() RotationSession { return fr })
+	svc.deps.Rotator = func() RotationSession { return fr }
 
 	noExec := false
 	chain := domain.ProcessChain{
@@ -2213,7 +2213,7 @@ func TestNoLogRotateSessionWithoutConfig(t *testing.T) {
 	procs["app"].delay = 50 * time.Millisecond
 	svc := newTestService(procs)
 	fr := &fakeRotator{called: make(chan domain.LogRotateConfig, 1)}
-	svc.SetRotator(func() RotationSession { return fr })
+	svc.deps.Rotator = func() RotationSession { return fr }
 
 	noExec := false
 	chain := domain.ProcessChain{

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -29,12 +30,13 @@ import (
 // registerTestHostModule wires the aggregate ezx host module into reg using
 // the new Deps API; b.Invoker() provides callback support to ezx.api.
 type testHostDeps struct {
-	reg     *scriptengine.Registry
-	ctx     context.Context
-	log     logging.Logger
-	factory workers.ProcessFactory
-	orch    *workers.Service
-	router  *echo.Echo
+	reg        *scriptengine.Registry
+	ctx        context.Context
+	log        logging.Logger
+	factory    workers.ProcessFactory
+	orch       *workers.Service
+	router     *echo.Echo
+	onRouteAdd func()
 }
 
 func registerTestHostModule(d testHostDeps) {
@@ -46,7 +48,7 @@ func registerTestHostModule(d testHostDeps) {
 			Ctx:          ctx,
 			Env:          stubEnv{},
 			Crypto:       stubCrypto{},
-			Route:        stubRoute{e: router, call: b.Invoker()},
+			Route:        stubRoute{e: router, call: b.Invoker(), onAdd: d.onRouteAdd},
 			Net:          stubNet{},
 			Archive:      stubArchive{},
 			Filesystem:   stubFS{},
@@ -164,16 +166,29 @@ func TestScriptSchedulerBuildAndAPI(t *testing.T) {
 	router := echo.New()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	// The host module shares this context, so cancel() releases process.sleep
-	// immediately instead of waiting out the sleep duration.
-	engine, _ := buildTestEngineWithRouterCtx(t, ctx, router)
 
-	// Readiness is signalled through the filesystem, not by polling the echo
-	// router: the script goroutine mutates the router while the test goroutine
-	// would be reading router.Routes(), and echo's router is not safe for
-	// concurrent read-during-write (that read/write pair is a data race). A
-	// sentinel file written right after api.post is a race-free handshake.
-	ready := filepath.Join(t.TempDir(), "route-registered")
+	// Synchronize route registration with a Go channel so there is a real
+	// happens-before edge between stubRoute.add (plus VM gate init) and
+	// router.ServeHTTP under -race.
+	registered := make(chan struct{})
+	var regOnce sync.Once
+	reg := scriptengine.NewRegistry()
+	var buf bytes.Buffer
+	log := newTestLogger()
+	log.SetOutput(&buf)
+	registerTestHostModule(testHostDeps{
+		reg: reg,
+		ctx: ctx,
+		log: log,
+		factory: func(node domain.ProcessNode) workers.NodeProcess {
+			return posix.NewProcessRepository(node, nil)
+		},
+		router: router,
+		onRouteAdd: func() {
+			regOnce.Do(func() { close(registered) })
+		},
+	})
+	engine := NewEngine(reg)
 
 	// The API gate only admits a route handler while the script is parked in a
 	// blocking host call; entering the VM while a script frame is live would race
@@ -186,8 +201,8 @@ func TestScriptSchedulerBuildAndAPI(t *testing.T) {
 	// The sleep is long and the script's context is cancelled after the
 	// assertions, so the parked window is deterministic instead of racing a
 	// fixed duration.
-	src := fmt.Sprintf(`
-		const { scheduler, api, process, fs } = require("ezx");
+	src := `
+		const { scheduler, api, process } = require("ezx");
 		// scheduler.build validates a valid cron and returns the config (no throw).
 		scheduler.build({
 			schedule: { expression: "20 2,8,14,20 * * *", timezone: "UTC" },
@@ -203,21 +218,18 @@ func TestScriptSchedulerBuildAndAPI(t *testing.T) {
 		if (scheduler.parse("*/15 * * * *") !== "*/15 * * * *") throw new Error("parse failed");
 		// Register a user route; the handler's return is JSON-encoded.
 		api.post("/backup/full", () => ({ ok: true, type: "full" }));
-		// Handshake: the route is registered, so the test may hit it.
-		fs.write(%q, "ready\n");
 		// Park so the route handler may enter the VM (mirrors chain.run).
 		process.sleep(60e9);
-	`, ready)
+	`
 
 	runErr := make(chan error, 1)
 	go func() { runErr <- engine.RunString(ctx, src) }()
 
 	deadline := time.Now().Add(5 * time.Second)
-	for !fileExists(ready) {
-		if time.Now().After(deadline) {
-			t.Fatal("route /backup/full never registered")
-		}
-		time.Sleep(2 * time.Millisecond)
+	select {
+	case <-registered:
+	case <-time.After(time.Until(deadline)):
+		t.Fatal("route /backup/full never registered")
 	}
 
 	// Registration precedes the park by a few instructions, so a handler admitted
@@ -245,13 +257,6 @@ func TestScriptSchedulerBuildAndAPI(t *testing.T) {
 	if err := <-runErr; err != nil && !errors.Is(err, context.Canceled) {
 		t.Fatalf("RunString: %v", err)
 	}
-}
-
-// fileExists reports whether path exists, used as a race-free handshake signal
-// between the script goroutine and the test goroutine.
-func fileExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }
 
 func TestScriptYamlBuild(t *testing.T) {
@@ -928,8 +933,9 @@ func (stubFS) Write(path, content string, perm os.FileMode, owner string) (strin
 
 // stubRoute binds script handlers to the shared router like route.Service.
 type stubRoute struct {
-	e    *echo.Echo
-	call scriptengine.Invoker
+	e     *echo.Echo
+	call  scriptengine.Invoker
+	onAdd func()
 }
 
 func (r stubRoute) Get(path string, h any) error    { return r.add(http.MethodGet, path, h) }
@@ -951,6 +957,9 @@ func (r stubRoute) add(method, path string, h any) error {
 		}
 		return c.NoContent(http.StatusOK)
 	})
+	if r.onAdd != nil {
+		r.onAdd()
+	}
 	return nil
 }
 

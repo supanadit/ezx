@@ -5,7 +5,7 @@ package health
 
 import "sync/atomic"
 
-// Service implements domain.HealthService.
+// Service tracks process liveness and readiness state.
 type Service struct {
 	ready atomic.Bool
 }

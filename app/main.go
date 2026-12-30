@@ -77,6 +77,7 @@ func main() {
 			provideRotatorFactory,
 			provideSupervisorDeps,
 			env.NewService,
+			chain.NewService,
 			workers.NewService,
 			scriptengine.NewRegistry,
 			// Scripting-language adapter: swap jsengine for a lua engine (and
@@ -86,7 +87,6 @@ func main() {
 		),
 		fx.Invoke(
 			registerHostModules,
-			wireLogRotator,
 			terminal.NewBootstrapHandler,
 			rest.NewHealthHandler,
 			// Start the health server BEFORE running the root command: the
@@ -210,24 +210,17 @@ func provideRotatorFactory(log logging.Logger) workers.RotatorFactory {
 // provideSupervisorDeps satisfies the supervisor's driven-side ports with the
 // single OS adapter. Every port is the same concrete adapter, wired here (the
 // composition root) as the only place that knows the concrete type.
-func provideSupervisorDeps(a *posix.Adapter) workers.Deps {
+func provideSupervisorDeps(a *posix.Adapter, c *chain.Service, r workers.RotatorFactory) workers.Deps {
 	return workers.Deps{
 		Files:   a,
 		Args:    a,
 		Exec:    a,
 		Probes:  a,
 		Signals: a,
-		Chain:   chain.NewService(),
+		Cron:    a,
+		Chain:   c,
+		Rotator: r,
 	}
-}
-
-func provideChainService() script.ChainService { return chain.NewService() }
-
-// wireLogRotator installs the rotation factory on the supervisor. It is a
-// setter (not a constructor parameter) so existing construction sites are
-// unaffected when a node does not use logRotate.
-func wireLogRotator(s *workers.Service, f workers.RotatorFactory) {
-	s.SetRotator(f)
 }
 
 // registerHostModules wires the aggregate ezx host module into the script
@@ -237,6 +230,7 @@ func registerHostModules(
 	log logging.Logger,
 	factory func(domain.ProcessNode) script.ProcessHandle,
 	sup *workers.Service,
+	chainSvc *chain.Service,
 	ready workers.HealthService,
 	adapter *posix.Adapter,
 	envSvc *env.Service,
@@ -248,7 +242,7 @@ func registerHostModules(
 			Ctx:          ctx,
 			Env:          envSvc,
 			Crypto:       crypto.NewService(),
-			Route:        route.NewService(e, b.Invoker()),
+			Route:        route.NewService(rest.NewEchoRouter(e), b.Invoker()),
 			Net:          ezxnet.NewService(ctx),
 			Archive:      archive.NewService(),
 			Filesystem:   filesystem.NewService(),
@@ -259,7 +253,7 @@ func registerHostModules(
 			Editors:      editor.NewService(adapter),
 			Probes:       adapter,
 			Chain:        sup,
-			ChainService: chain.NewService(),
+			ChainService: chainSvc,
 			Ready:        ready,
 			Sched:        sup,
 			Callbacks:    b.Invoker(),

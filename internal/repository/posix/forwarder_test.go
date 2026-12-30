@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/supanadit/ezx/internal/repository"
+	"github.com/supanadit/ezx/pkg/signals"
 )
 
 func TestResolveForwardSignals(t *testing.T) {
@@ -21,8 +21,8 @@ func TestResolveForwardSignals(t *testing.T) {
 	if len(sigs) != 2 {
 		t.Fatalf("len(sigs) = %d, want 2 (deduplicated)", len(sigs))
 	}
-	if _, ok := repository.SignalName("BOGUS"); ok {
-		t.Fatal("repository.SignalName(BOGUS) should be false")
+	if _, ok := signals.Parse("BOGUS"); ok {
+		t.Fatal("signals.Parse(BOGUS) should be false")
 	}
 	if _, err := ResolveForwardSignals([]string{"BOGUS"}); err == nil {
 		t.Fatal("ResolveForwardSignals should error on unknown signal")

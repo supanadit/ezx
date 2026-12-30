@@ -1,19 +1,15 @@
 package route
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
-
-	"github.com/labstack/echo/v4"
 
 	"github.com/supanadit/ezx/pkg/scriptengine"
 )
 
 // fakeInvoker is a technology-free scriptengine.Invoker: the "script function" is
-// a Go func() (any, error). It proves delivery code needs no engine type.
+// a Go func() (any, error).
 type fakeInvoker struct{}
 
 func (fakeInvoker) Call(fn any, _ ...any) (any, error) {
@@ -24,9 +20,26 @@ func (fakeInvoker) Call(fn any, _ ...any) (any, error) {
 	return f()
 }
 
+type fakeRouter struct {
+	handlers map[string]func() (any, error)
+}
+
+func newFakeRouter() *fakeRouter {
+	return &fakeRouter{handlers: map[string]func() (any, error){}}
+}
+
+func (r *fakeRouter) HasRoute(method, path string) bool {
+	_, ok := r.handlers[method+" "+path]
+	return ok
+}
+
+func (r *fakeRouter) Add(method, path string, handler func() (any, error)) {
+	r.handlers[method+" "+path] = handler
+}
+
 func TestServiceRoutes(t *testing.T) {
-	e := echo.New()
-	m := NewService(e, fakeInvoker{})
+	r := newFakeRouter()
+	m := NewService(r, fakeInvoker{})
 
 	postFn := func() (any, error) { return map[string]any{"ok": true, "type": "full"}, nil }
 	getFn := func() (any, error) { return "hello", nil }
@@ -38,54 +51,40 @@ func TestServiceRoutes(t *testing.T) {
 		t.Fatalf("Get: %v", err)
 	}
 
-	// POST returns JSON object.
-	req := httptest.NewRequest(http.MethodPost, "/backup/full", nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("POST code = %d, want 200", rec.Code)
+	res, err := r.handlers[http.MethodPost+" /backup/full"]()
+	if err != nil {
+		t.Fatalf("POST handler error: %v", err)
 	}
-	var body map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("POST body not JSON: %v", err)
-	}
-	if body["ok"] != true || body["type"] != "full" {
-		t.Fatalf("POST body = %v, want {ok:true,type:full}", body)
+	body, ok := res.(map[string]any)
+	if !ok || body["ok"] != true || body["type"] != "full" {
+		t.Fatalf("POST result = %v, want {ok:true,type:full}", res)
 	}
 
-	// GET returns JSON string.
-	req = httptest.NewRequest(http.MethodGet, "/backup/status", nil)
-	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET code = %d, want 200", rec.Code)
+	res, err = r.handlers[http.MethodGet+" /backup/status"]()
+	if err != nil {
+		t.Fatalf("GET handler error: %v", err)
 	}
-	var s string
-	if err := json.Unmarshal(rec.Body.Bytes(), &s); err != nil {
-		t.Fatalf("GET body not JSON string: %v", err)
-	}
-	if s != "hello" {
-		t.Fatalf("GET body = %q, want hello", s)
+	if res != "hello" {
+		t.Fatalf("GET result = %q, want hello", res)
 	}
 }
 
 func TestServiceNoServer(t *testing.T) {
-	m := NewService(nil, fakeInvoker{}) // nil router = no server configured
+	m := NewService(nil, fakeInvoker{})
 	if err := m.Get("/x", func() (any, error) { return nil, nil }); err != ErrNoServer {
 		t.Fatalf("Get with nil router err = %v, want ErrNoServer", err)
 	}
 }
 
 func TestServiceNoCallbacks(t *testing.T) {
-	m := NewService(echo.New(), nil) // nil invoker = engine without callbacks
+	m := NewService(newFakeRouter(), nil)
 	if err := m.Get("/x", func() (any, error) { return nil, nil }); err != ErrNoCallbacks {
 		t.Fatalf("Get with nil invoker err = %v, want ErrNoCallbacks", err)
 	}
 }
 
 func TestServiceDuplicateRoute(t *testing.T) {
-	e := echo.New()
-	m := NewService(e, fakeInvoker{})
+	m := NewService(newFakeRouter(), fakeInvoker{})
 	fn := func() (any, error) { return nil, nil }
 	if err := m.Get("/dup", fn); err != nil {
 		t.Fatalf("first Get: %v", err)

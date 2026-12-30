@@ -1,5 +1,5 @@
 // Package net performs HTTP requests and downloads for the application. It
-// wraps the httpclient library so callers depend on one use case.
+// wraps pkg/fetch so callers depend on one use case.
 package net
 
 import (

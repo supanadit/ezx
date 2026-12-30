@@ -124,25 +124,31 @@ func supplementaryGroups(user string, primaryGID int) ([]int, error) {
 	if user == "" {
 		return []int{primaryGID}, nil
 	}
-	u, err := osuser.Current()
+	u, err := osuser.Lookup(user)
 	if err != nil {
-		return nil, fmt.Errorf("lookup user %q: %w", user, err)
-	}
-	if u.Uid == strconv.Itoa(os.Getuid()) {
-		return []int{primaryGID}, nil
+		u, err = osuser.LookupId(user)
+		if err != nil {
+			return []int{primaryGID}, nil
+		}
 	}
 	ids, err := u.GroupIds()
 	if err != nil {
 		return []int{primaryGID}, nil
 	}
-	out := make([]int, 0, len(ids))
+	out := make([]int, 0, len(ids)+1)
+	hasPrimary := false
 	for _, s := range ids {
-		if n, err := strconv.Atoi(s); err == nil {
-			out = append(out, n)
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			continue
 		}
+		if n == primaryGID {
+			hasPrimary = true
+		}
+		out = append(out, n)
 	}
-	if len(out) == 0 {
-		out = []int{primaryGID}
+	if !hasPrimary {
+		out = append([]int{primaryGID}, out...)
 	}
 	return out, nil
 }

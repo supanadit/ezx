@@ -1,6 +1,5 @@
-// Package archive creates and extracts archives. It is the application's
-// archive use case: format detection, defaulting and entry policy on top of
-// the archive library.
+// Package archive exposes archive creation and extraction on top of
+// pkg/archive.
 package archive
 
 import (

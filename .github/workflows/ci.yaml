@@ -19,10 +19,14 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.25"
+          go-version-file: go.mod
           cache: true
       - name: Run tests
         run: go test ./...
+      - name: Vet non-Linux build
+        env:
+          GOOS: darwin
+        run: go vet ./...
 
   smoke:
     name: Container smoke (PID 1 semantics)
@@ -33,7 +37,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.25"
+          go-version-file: go.mod
           cache: true
       # The headline promise (PID 1 identity, zombie reaping, signal forwarding,
       # graceful drain) is only observable in a real container: unit tests cover

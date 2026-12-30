@@ -1,4 +1,4 @@
-package repository
+package posix
 
 // This file implements numbered log-archive rotation (the file.1 / file.2 /
 // file.N.gz form) used by both the stream rotator (log destinations ezx owns)
@@ -96,7 +96,7 @@ func shiftBackups(path string, highest int) error {
 // the "rename" half of a signal-driven rotation: the caller sends the reopen
 // signal, then calls CompressArchive/PruneBackups. Returns the archive path
 // (always the uncompressed path.1).
-func ShiftAndRename(path string) (string, error) {
+func shiftAndRename(path string) (string, error) {
 	if err := shiftBackups(path, highestBackup(path)); err != nil {
 		return "", err
 	}
@@ -112,7 +112,7 @@ func ShiftAndRename(path string) (string, error) {
 // file to zero. When keepTailBytes > 0 only that many trailing bytes are
 // copied, so a legacy oversized file is never read in full. The caller follows
 // with CompressArchive/PruneBackups. Returns the archive path.
-func CopyTruncate(path string, keepTailBytes int64) (string, error) {
+func copyTruncate(path string, keepTailBytes int64) (string, error) {
 	if err := shiftBackups(path, highestBackup(path)); err != nil {
 		return "", err
 	}
@@ -130,7 +130,7 @@ func CopyTruncate(path string, keepTailBytes int64) (string, error) {
 // oversized-file escape hatch: the head (which for a sparse legacy file is
 // mostly holes) is never read, only discarded. It is a no-op when the file is
 // already small enough.
-func KeepTail(path string, keepTailBytes int64) error {
+func keepTail(path string, keepTailBytes int64) error {
 	if keepTailBytes <= 0 {
 		return nil
 	}
@@ -168,7 +168,7 @@ func KeepTail(path string, keepTailBytes int64) error {
 
 // CompressArchive gzips path into path.gz (atomically, via a temp file in the
 // same directory) and removes path. Returns the .gz path.
-func CompressArchive(path string) (string, error) {
+func compressArchive(path string) (string, error) {
 	src, err := os.Open(path)
 	if err != nil {
 		return "", fmt.Errorf("open archive %q: %w", path, err)
@@ -213,7 +213,7 @@ func CompressArchive(path string) (string, error) {
 // PruneBackups removes numbered backups of path whose index exceeds maxBackups.
 // maxBackups < 0 means unlimited (nothing is removed). Both path.N and
 // path.N.gz are pruned.
-func PruneBackups(path string, maxBackups int) error {
+func pruneBackups(path string, maxBackups int) error {
 	if maxBackups < 0 {
 		return nil
 	}

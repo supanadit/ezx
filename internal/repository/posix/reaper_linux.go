@@ -25,7 +25,6 @@ type Reaper struct {
 	mu      sync.Mutex
 	waits   map[int]chan procExit
 	pending map[int]procExit // recently reaped, awaiting a late subscriber
-	reaped  chan procExit
 	logf    func(format string, args ...any)
 	sigCh   chan os.Signal
 	stop    chan struct{}
@@ -40,7 +39,6 @@ func NewReaper(logf func(string, ...any)) *Reaper {
 	return &Reaper{
 		waits:   make(map[int]chan procExit),
 		pending: make(map[int]procExit),
-		reaped:  make(chan procExit, 64),
 		logf:    logf,
 	}
 }
@@ -56,7 +54,6 @@ func (r *Reaper) Start(ctx context.Context) error {
 	signal.Notify(r.sigCh, unix.SIGCHLD)
 
 	go r.waitLoop(ctx)
-	go r.dispatchLoop(ctx)
 	return nil
 }
 
@@ -99,13 +96,13 @@ func (r *Reaper) waitLoop(ctx context.Context) {
 		case <-r.stop:
 			return
 		case <-r.sigCh:
-			r.reapAvailable(ctx)
+			r.reapAvailable()
 		}
 	}
 }
 
 // reapAvailable reaps all currently-exited children (non-blocking).
-func (r *Reaper) reapAvailable(ctx context.Context) {
+func (r *Reaper) reapAvailable() {
 	for {
 		var status unix.WaitStatus
 		pid, err := unix.Wait4(-1, &status, unix.WNOHANG, nil)
@@ -115,12 +112,6 @@ func (r *Reaper) reapAvailable(ctx context.Context) {
 		exit := procExit{code: exitCode(status)}
 		if err != nil {
 			exit.err = err
-		}
-		select {
-		case r.reaped <- exit:
-		case <-ctx.Done():
-			return
-		default:
 		}
 		r.mu.Lock()
 		ch, ok := r.waits[pid]
@@ -135,21 +126,8 @@ func (r *Reaper) reapAvailable(ctx context.Context) {
 		if ch != nil {
 			ch <- exit
 			close(ch)
-		} else if ok == false {
+		} else {
 			r.logf("reaped pid=%d code=%d (cached for late subscriber)", pid, exit.code)
-		}
-	}
-}
-
-// dispatchLoop drains the reaped channel until Stop/ctx cancel.
-func (r *Reaper) dispatchLoop(ctx context.Context) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-r.stop:
-			return
-		case <-r.reaped:
 		}
 	}
 }

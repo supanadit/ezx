@@ -6,16 +6,9 @@ import (
 	"strings"
 
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/internal/repository"
 	"github.com/supanadit/ezx/pkg/fsx"
 	"github.com/supanadit/ezx/pkg/logrotate"
-)
-
-// Defaults for LogRotateConfig when the group and per-file values are unset.
-// They mirror the stream rotator's defaults so the two features stay symmetric.
-const (
-	rotateDefaultMaxBytes   = 10 << 20 // 10 MiB
-	rotateDefaultMaxBackups = 3
+	"github.com/supanadit/ezx/pkg/signals"
 )
 
 // matchedFile pairs a log file with the entry that selected it; the first
@@ -141,7 +134,7 @@ func effectiveMaxBytes(cfg domain.LogRotateConfig, e domain.LogRotateFile) int64
 	if cfg.MaxBytes > 0 {
 		return cfg.MaxBytes
 	}
-	return rotateDefaultMaxBytes
+	return defaultMaxBytes
 }
 
 // effectiveMaxBackups resolves the backup count (<0 = unlimited).
@@ -152,7 +145,7 @@ func effectiveMaxBackups(cfg domain.LogRotateConfig, e domain.LogRotateFile) int
 	if cfg.MaxBackups != 0 {
 		return cfg.MaxBackups
 	}
-	return rotateDefaultMaxBackups
+	return defaultMaxBackups
 }
 
 // effectiveSignal resolves the reopen signal for a matched file.
@@ -189,9 +182,9 @@ func targetAvailable(target logrotate.Target) bool {
 // then compress and prune — so compression never archives bytes the app writes
 // before it reopens.
 func (r *Rotator) rotatePass(cfg domain.LogRotateConfig, target logrotate.Target) {
-	reopen := repository.ReopenModeOrDefault(cfg)
+	reopen := reopenModeOrDefault(cfg)
 	if reopen == domain.ReopenSignal && !targetAvailable(target) {
-		if repository.OnMissingPidOrDefault(cfg) == domain.OnMissingPidFail {
+		if onMissingPidOrDefault(cfg) == domain.OnMissingPidFail {
 			r.log.Error("logRotate: no reopen target (process not running); aborting pass without touching files")
 		} else {
 			r.log.Warn("logRotate: no reopen target (process not running); skipping pass")
@@ -224,9 +217,9 @@ func (r *Rotator) rotatePass(cfg domain.LogRotateConfig, target logrotate.Target
 			if isOversized(cfg, cf.size) {
 				keep = cfg.Oversized.KeepTailBytes
 			}
-			archive, err = repository.CopyTruncate(cf.path, keep)
+			archive, err = copyTruncate(cf.path, keep)
 		} else {
-			archive, err = repository.ShiftAndRename(cf.path)
+			archive, err = shiftAndRename(cf.path)
 		}
 		if err != nil {
 			r.log.Warn("logRotate: rotate %q: %v", cf.path, err)
@@ -248,7 +241,7 @@ func (r *Rotator) rotatePass(cfg domain.LogRotateConfig, target logrotate.Target
 			continue
 		}
 		if isOversized(cfg, cf.size) {
-			if err := repository.KeepTail(cf.archive, cfg.Oversized.KeepTailBytes); err != nil {
+			if err := keepTail(cf.archive, cfg.Oversized.KeepTailBytes); err != nil {
 				r.log.Warn("logRotate: keep tail of %q: %v", cf.archive, err)
 			}
 			if cfg.Oversized.Compress {
@@ -257,7 +250,7 @@ func (r *Rotator) rotatePass(cfg domain.LogRotateConfig, target logrotate.Target
 		} else if cfg.Compress {
 			r.compress(cf.archive)
 		}
-		if err := repository.PruneBackups(cf.path, effectiveMaxBackups(cfg, cf.entry)); err != nil {
+		if err := pruneBackups(cf.path, effectiveMaxBackups(cfg, cf.entry)); err != nil {
 			r.log.Warn("logRotate: prune %q: %v", cf.path, err)
 		}
 	}
@@ -276,7 +269,7 @@ func (r *Rotator) signalOnce(cfg domain.LogRotateConfig, crossed []crossedFile, 
 			continue
 		}
 		sent[sig] = true
-		osig, ok := repository.SignalName(sig)
+		osig, ok := signals.Parse(sig)
 		if !ok {
 			r.log.Warn("logRotate: unknown signal %q", sig)
 			continue
@@ -291,7 +284,7 @@ func (r *Rotator) signalOnce(cfg domain.LogRotateConfig, crossed []crossedFile, 
 
 // compress gzips an archive, logging (but not failing) on error.
 func (r *Rotator) compress(path string) {
-	gz, err := repository.CompressArchive(path)
+	gz, err := compressArchive(path)
 	if err != nil {
 		r.log.Warn("logRotate: compress %q: %v", path, err)
 		return

@@ -3,7 +3,6 @@ package workers
 import (
 	"context"
 	"os"
-	"time"
 )
 
 // runOneshot drives a oneshot node: it provisions files, builds args, starts
@@ -98,7 +97,7 @@ func (s *Service) runOneshot(ctx context.Context, e *nodeEntry, co *coordinator)
 				select {
 				case <-ctx.Done():
 					return ctx.Err()
-				case <-time.After(backoff):
+				case <-s.sleep(backoff):
 				}
 				proc = s.proc(node)
 				if err := proc.Start(ctx, env, lc); err != nil {

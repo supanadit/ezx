@@ -1,6 +1,6 @@
 //go:build linux
 
-package repository
+package posix
 
 import (
 	"bufio"
@@ -12,7 +12,7 @@ import (
 
 // DiskFreePercent returns the free space percentage for the mount containing
 // path (0-100). It is a generic liveness helper for container health checks.
-func DiskFreePercent(path string) (int, error) {
+func diskFreePercent(path string) (int, error) {
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(path, &st); err != nil {
 		return 0, err
@@ -26,7 +26,7 @@ func DiskFreePercent(path string) (int, error) {
 }
 
 // DiskFreeMB returns the free space in megabytes for the mount containing path.
-func DiskFreeMB(path string) (int, error) {
+func diskFreeMB(path string) (int, error) {
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(path, &st); err != nil {
 		return 0, err
@@ -37,7 +37,7 @@ func DiskFreeMB(path string) (int, error) {
 // ProcessRunning reports whether a process whose comm equals name (or contains
 // it) is currently running. It scans /proc — a dependency-free ps/pgrep
 // alternative for container health checks.
-func ProcessRunning(name string) bool {
+func processRunning(name string) bool {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return false
@@ -58,7 +58,7 @@ func ProcessRunning(name string) bool {
 }
 
 // ZombieCount returns the number of processes currently in zombie (Z) state.
-func ZombieCount() int {
+func zombieCount() int {
 	count := 0
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
@@ -73,7 +73,11 @@ func ZombieCount() int {
 			continue
 		}
 		// Field 3 (after the comm in parens) is the process state.
-		rest := string(data[strings.LastIndexByte(string(data), ')')+2:])
+		idx := strings.LastIndexByte(string(data), ')')
+		if idx < 0 || idx+2 >= len(data) {
+			continue
+		}
+		rest := string(data[idx+2:])
 		fields := strings.Fields(rest)
 		if len(fields) > 0 && fields[0] == "Z" {
 			count++

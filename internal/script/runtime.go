@@ -11,7 +11,7 @@ import (
 // Deps bundles the services the aggregate ezx host module exposes to scripts.
 // All fields are language-neutral Ports declared by this package (or by the
 // owning modules); no scripting-engine type appears here, so the same
-// delivery code serves goja today and lua or other engines tomorrow.
+// delivery code serves any engine implementing scriptengine.Engine.
 type Deps struct {
 	// Ctx is the app-level cancellation context for the running script; it
 	// interrupts spawned processes and running chains on SIGTERM.

@@ -4,13 +4,13 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/pkg/scriptengine"
+	"github.com/supanadit/ezx/pkg/signals"
 )
 
 // ProcessHandle is the consumer-owned port for one node's process handle.
@@ -102,7 +102,7 @@ func (h *SpawnedProcess) Wait() (int, error) {
 
 // Signal sends a signal to the process by name (SIGTERM, SIGINT, SIGKILL...).
 func (h *SpawnedProcess) Signal(name string) error {
-	sig, ok := parseSignal(name)
+	sig, ok := signals.Parse(name)
 	if !ok {
 		return nil
 	}
@@ -117,23 +117,6 @@ func (h *SpawnedProcess) Kill() error {
 // PID returns the running process's PID, or 0 if not started.
 func (h *SpawnedProcess) PID() int {
 	return h.repo.PID()
-}
-
-func parseSignal(name string) (os.Signal, bool) {
-	switch name {
-	case "SIGTERM", "TERM", "15":
-		return syscall.SIGTERM, true
-	case "SIGINT", "INT", "2":
-		return syscall.SIGINT, true
-	case "SIGKILL", "KILL", "9":
-		return syscall.SIGKILL, true
-	case "SIGQUIT", "QUIT":
-		return syscall.SIGQUIT, true
-	case "SIGHUP", "HUP":
-		return syscall.SIGHUP, true
-	default:
-		return nil, false
-	}
 }
 
 // runOpts is the JS options shape for process.run/capture.
@@ -209,7 +192,7 @@ type shellOpts struct {
 }
 
 // oneshot spawns, waits, and returns the exit code plus captured output, then
-// delivers streaming callbacks. A positive Timeout kills the process and fails
+// delivers captured lines via callbacks after exit. A positive Timeout kills the process and fails
 // with "timed out"; it is enforced here (not by the adapter) so a bounded
 // one-shot never arms a ctx SIGKILL watcher that would pre-empt cooperative
 // drain. While blocked it parks the engine so the callbacks may enter the VM.
@@ -281,19 +264,4 @@ func (m *ProcessModule) Sleep(ns int64) error {
 	case <-m.ctx.Done():
 		return m.ctx.Err()
 	}
-}
-
-// ShellModule exposes ezx.shell: shell quoting helpers.
-type ShellModule struct{}
-
-// NewShellModule returns a ShellModule.
-func NewShellModule() *ShellModule {
-	return &ShellModule{}
-}
-
-// Quote single-quote-escapes a value for safe inclusion in a shell command. It
-// wraps the value in single quotes and escapes any embedded single quote as
-// '\” (the standard transform). Returns the quoted string.
-func (m *ShellModule) Quote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }

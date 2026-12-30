@@ -1,4 +1,4 @@
-package scriptengine
+package sobek
 
 import (
 	"fmt"
@@ -9,12 +9,12 @@ import (
 	"github.com/grafana/sobek"
 )
 
-// Invoke calls fn — a callable sobek value delivered by reflection binding.
+// invoke calls fn — a callable sobek value delivered by reflection binding.
 // For an `any` parameter sobek delivers a native wrapper of type
 // func(sobek.FunctionCall) sobek.Value; direct sobek.Callable / sobek.Value
 // shapes are accepted too. Args are converted from Go values and the result is
 // exported to a plain Go value.
-func Invoke(vm *sobek.Runtime, fn any, args ...any) (any, error) {
+func invoke(vm *sobek.Runtime, fn any, args ...any) (any, error) {
 	var callable sobek.Callable
 	switch v := fn.(type) {
 	case sobek.Callable:
@@ -47,10 +47,9 @@ func Invoke(vm *sobek.Runtime, fn any, args ...any) (any, error) {
 	return res.Export(), nil
 }
 
-// NewFieldNameMapper returns the struct-field mapper used for host modules: an
-// explicit `goja:"..."` tag wins, otherwise lower-case leading acronyms (FS→fs,
-// TCP→tcp) or the first letter of a camelCase name.
-func NewFieldNameMapper() sobek.FieldNameMapper { return tagMapper{} }
+// newFieldNameMapper returns the struct-field mapper used for host modules: an
+// explicit `goja:"..."` tag wins, otherwise lowerName maps the identifier.
+func newFieldNameMapper() sobek.FieldNameMapper { return tagMapper{} }
 
 type tagMapper struct{}
 
@@ -59,15 +58,15 @@ func (tagMapper) FieldName(_ reflect.Type, f reflect.StructField) string {
 	if tag := f.Tag.Get("goja"); tag != "" {
 		return tag
 	}
-	return LowerName(f.Name)
+	return lowerName(f.Name)
 }
 
 // MethodName implements sobek.FieldNameMapper.
-func (tagMapper) MethodName(_ reflect.Type, m reflect.Method) string { return LowerName(m.Name) }
+func (tagMapper) MethodName(_ reflect.Type, m reflect.Method) string { return lowerName(m.Name) }
 
-// LowerName lower-cases a leading acronym (all-caps run) or just the first
-// letter. e.g. FS→fs, TCPHost→tcpHost, BinaryPath→binaryPath.
-func LowerName(s string) string {
+// lowerName lower-cases an all-caps identifier (FS→fs, TCP→tcp), or just the
+// first letter otherwise (BinaryPath→binaryPath, TCPHost→tCPHost).
+func lowerName(s string) string {
 	if s == "" {
 		return s
 	}

@@ -25,7 +25,7 @@ type ChainService interface {
 }
 
 // ChainModule exposes ezx.chain: run(chain) runs a declarative process graph via
-// the supervisor supervisor. It is the optional high-level helper — scripts
+// the supervisor. It is the optional high-level helper — scripts
 // may use it instead of manually orchestrating with process.spawn. It carries
 // the script's cancellation context so a running chain is drained when the app
 // shuts down (e.g. SIGTERM).
@@ -51,28 +51,19 @@ func NewChainModule(ctx context.Context, svc ChainRunner, gate scriptengine.Gate
 }
 
 // Run executes the given ProcessChain, supervising its full dependency graph.
-// It first normalizes the chain (desugaring the legacy Roots/Children tree into
-// the canonical flat Nodes/DependsOn form) and validates it, so the
-// supervisor always receives a valid flat DAG and can focus purely on
-// coordination. Validation errors (cycles, unknown deps, exec restrictions, …)
-// surface to the script.
+// It parks the scripting engine for the supervised duration so node lifecycle
+// and scheduler callbacks may enter safely. Normalization and validation are
+// owned by the supervisor runner.
 func (m *ChainModule) Run(chain domain.ProcessChain) error {
-	norm, err := m.chainSvc.Normalize(chain)
-	if err != nil {
-		return err
-	}
-	if err := m.chainSvc.Validate(norm); err != nil {
-		return err
-	}
 	if m.gate != nil {
 		m.gate.Park()
 		defer m.gate.Unpark()
 		// Route the chain's script callbacks through the engine's admission
 		// control, so a single-threaded VM is entered only while this call is
 		// parked (the whole supervised duration below).
-		norm.Gate = m.gate.Do
+		chain.Gate = m.gate.Do
 	}
-	return m.svc.Run(m.ctx, norm)
+	return m.svc.Run(m.ctx, chain)
 }
 
 // SchedulerControl is the local Port for triggering and observing scheduled
@@ -189,14 +180,10 @@ func (m *SchedulerModule) Every(expr string, fn any, opts ...everyOpts) (*domain
 		},
 	}
 	if o.InitialDelay > 0 {
-		cfg.InitialDelay = int64ToDuration(o.InitialDelay)
+		cfg.InitialDelay = time.Duration(o.InitialDelay)
 	}
 	if o.MinInterval > 0 {
-		cfg.MinInterval = int64ToDuration(o.MinInterval)
+		cfg.MinInterval = time.Duration(o.MinInterval)
 	}
 	return cfg, nil
-}
-
-func int64ToDuration(ns int64) time.Duration {
-	return time.Duration(ns)
 }

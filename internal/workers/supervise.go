@@ -25,24 +25,14 @@ type superviseDeps struct {
 func (s *Service) supervise(d superviseDeps) error {
 	ctx, node, proc, co, rotate := d.ctx, d.node, d.proc, d.co, d.rotate
 
-	shutdown := node.Shutdown
-	if shutdown == nil {
-		sig := syscall.SIGTERM
-		shutdown = &domain.ShutdownConfig{Signal: sig, Timeout: 30 * time.Second, ForceKill: true}
-	}
-	if shutdown.Signal == 0 {
-		shutdown.Signal = syscall.SIGTERM
-	}
-	if shutdown.Timeout == 0 {
-		shutdown.Timeout = 30 * time.Second
-	}
+	shutdown := s.resolveShutdown(node)
 
 	retries := 0
 	for {
 		select {
 		case <-ctx.Done():
 			s.log.Info("[%s] context cancelled, draining", node.Name)
-			return s.drain(ctx, proc, *shutdown)
+			return s.drain(ctx, proc, shutdown)
 		case <-proc.Done():
 			code, err := proc.Wait()
 			s.log.Info("[%s] process exited (code=%d)", node.Name, code)
@@ -66,7 +56,7 @@ func (s *Service) supervise(d superviseDeps) error {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-time.After(backoff):
+			case <-s.sleep(backoff):
 			}
 			// Build a fresh handle: a NodeProcess is single-use (its Start
 			// is idempotent), so restarting requires a new one per attempt.
