@@ -19,6 +19,14 @@ func BuildProcessEnv(parentEnv []string, p domain.Process) ([]string, error) {
 	return append(base, p.Environment...), nil
 }
 
+// EnableNoNewPrivs is a no-op on non-Linux platforms.
+func EnableNoNewPrivs() error { return nil }
+
+// DropPrivileges is unsupported on non-Linux platforms.
+func DropPrivileges(user, group string) error {
+	return fmt.Errorf("dropPrivileges(%q) is only supported on linux", user)
+}
+
 // Exec is unsupported on non-Linux platforms (PID 1 replacement is a
 // container/Linux concern).
 func Exec(p domain.Process, env []string) error {

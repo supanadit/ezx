@@ -29,7 +29,7 @@ var expectedAPISurface = []apiSurface{
 		"open",
 	}},
 	{name: "process", methods: []string{
-		"spawn", "exec", "run", "capture", "shell", "sleep",
+		"spawn", "exec", "dropPrivileges", "run", "capture", "shell", "sleep",
 	}},
 	{name: "log", methods: []string{
 		"debug", "info", "warn", "error", "enabled",

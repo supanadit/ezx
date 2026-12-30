@@ -21,6 +21,12 @@ type Probe struct {
 	All []*Probe
 	// Exec is the command (and args) to run for ProbeTypeExec.
 	Exec []string
+	// User is the user name or numeric UID to run an exec probe as. When empty
+	// on a node's readiness/health/gate probe, the supervisor inherits the
+	// node's Process.User so probes do not run as root unnecessarily.
+	User string
+	// Group is the optional group name or numeric GID for an exec probe.
+	Group string
 	// Env is a slice of "KEY=VALUE" environment entries added to the exec
 	// probe's process environment (e.g. "PGPASSWORD=secret" for a psql probe).
 	// Entries are appended to the inherited environment at check time.

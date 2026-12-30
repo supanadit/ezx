@@ -161,3 +161,43 @@ func TestSymlinkTempUmask(t *testing.T) {
 		t.Fatalf("temp dir %q does not exist", td)
 	}
 }
+
+func TestWriteFileAtomicModeAndNoSymlinkFollow(t *testing.T) {
+	dir := t.TempDir()
+
+	// Tightening permissions from 0644 -> 0600 takes effect atomically.
+	secret := filepath.Join(dir, "secret.key")
+	if err := os.WriteFile(secret, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WriteFile(secret, []byte("new-secret"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	fi, err := os.Lstat(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fi.Mode().Perm(); got != 0o600 {
+		t.Fatalf("mode = %o, want 0600", got)
+	}
+
+	// Overwriting a symlink replaces the symlink itself rather than writing
+	// through to its target.
+	victim := filepath.Join(dir, "victim.txt")
+	if err := os.WriteFile(victim, []byte("untouched"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "conf.ini")
+	if err := os.Symlink(victim, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WriteFile(link, []byte("replaced"), 0o600); err != nil {
+		t.Fatalf("WriteFile(link): %v", err)
+	}
+	if got := read(t, victim); got != "untouched" {
+		t.Fatalf("symlink target was modified: %q", got)
+	}
+	if lfi, err := os.Lstat(link); err != nil || lfi.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("expected symlink to be replaced with a regular file, got err=%v mode=%v", err, lfi.Mode())
+	}
+}

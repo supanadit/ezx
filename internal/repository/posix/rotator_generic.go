@@ -40,8 +40,8 @@ func (r *Rotator) matches(cfg domain.LogRotateConfig) []matchedFile {
 			continue
 		}
 		for _, p := range glob {
-			fi, err := os.Stat(p)
-			if err != nil || fi.IsDir() {
+			fi, err := os.Lstat(p)
+			if err != nil || !fi.Mode().IsRegular() {
 				continue
 			}
 			if excluded(cfg.Exclude, p) {
@@ -194,8 +194,8 @@ func (r *Rotator) rotatePass(cfg domain.LogRotateConfig, target logrotate.Target
 
 	var crossed []crossedFile
 	for _, m := range r.matches(cfg) {
-		st, err := os.Stat(m.path)
-		if err != nil {
+		st, err := os.Lstat(m.path)
+		if err != nil || !st.Mode().IsRegular() {
 			continue
 		}
 		if st.Size() < rotateThreshold(cfg, m.entry) {

@@ -226,7 +226,7 @@ func (s *Service) runSingleNode(ctx context.Context, e *nodeEntry, co *coordinat
 		}
 		var pollCtx context.Context
 		pollCtx, pollCancel = context.WithCancel(ctx)
-		go s.pollReadiness(pollCtx, probe)
+		go s.pollReadiness(pollCtx, probe, node.Process.User, node.Process.Group)
 		defer pollCancel()
 	}
 

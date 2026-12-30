@@ -38,6 +38,8 @@ declare module "ezx" {
     any?: Probe[];
     all?: Probe[];
     exec?: string[];
+    user?: string;
+    group?: string;
     env?: string[];
     execExpect?: string;
     execExpectExact?: boolean;
@@ -282,6 +284,7 @@ declare module "ezx" {
   export interface ProcessModule {
     spawn(node: ProcessNode): SpawnedProcess;
     exec(node: ProcessNode): void;
+    dropPrivileges(user: string, group?: string): void;
     run(opts: RunProcessOptions): number;
     capture(opts: RunProcessOptions): CaptureResult;
     shell(cmd: string, opts?: ShellProcessOptions): number;

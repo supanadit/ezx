@@ -61,10 +61,11 @@ func provisionFile(fp domain.FileProvision) error {
 		if err != nil {
 			return err
 		}
-		if err := ensureParentDir(baseTarget); err != nil {
-			return err
+		perm := fp.Permission
+		if perm == 0 {
+			perm = 0o644
 		}
-		if err := os.WriteFile(baseTarget, []byte(content), 0o644); err != nil {
+		if _, err := fsx.WriteFile(baseTarget, []byte(content), perm); err != nil {
 			return err
 		}
 		return applyPermissionAndOwner(baseTarget, fp.Permission, fp.Owner)

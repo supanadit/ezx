@@ -36,6 +36,8 @@ type Deps struct {
 	Proc func(node domain.ProcessNode) ProcessHandle
 	// Execer replaces the process image for ezx.process.exec.
 	Execer func(p domain.Process, env []string) error
+	// DropPrivs drops ezx's own privileges for ezx.process.dropPrivileges.
+	DropPrivs func(user, group string) error
 	// Editors opens file editors for ezx.editor.
 	Editors EditorService
 	// Probes runs readiness/health checks for ezx.probe.
@@ -87,7 +89,7 @@ func NewEzxModule(d Deps) *EzxModule {
 		Crypto:    NewCryptoModule(d.Crypto),
 		Route:     NewRouteModule(d.Route),
 		Editor:    NewEditorModule(d.Editors),
-		Process:   NewProcessModule(processModuleDeps{ctx: d.Ctx, factory: d.Proc, exec: d.Execer, inv: d.Callbacks, gate: d.Gate}),
+		Process:   NewProcessModule(processModuleDeps{ctx: d.Ctx, factory: d.Proc, exec: d.Execer, dropPrivs: d.DropPrivs, inv: d.Callbacks, gate: d.Gate}),
 		Log:       NewLogModule(d.Log),
 		Chain:     NewChainModule(d.Ctx, d.Chain, d.Gate, d.ChainService),
 		FS:        NewFSModule(d.Filesystem),

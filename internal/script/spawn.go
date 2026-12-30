@@ -27,24 +27,26 @@ type ProcessHandle interface {
 // ProcessModule exposes ezx.process: spawn a process and get a handle, plus the
 // run/capture/shell one-shot helpers.
 type ProcessModule struct {
-	ctx     context.Context
-	factory func(node domain.ProcessNode) ProcessHandle
-	exec    func(p domain.Process, env []string) error
-	inv     scriptengine.Invoker
-	gate    scriptengine.Gate
+	ctx       context.Context
+	factory   func(node domain.ProcessNode) ProcessHandle
+	exec      func(p domain.Process, env []string) error
+	dropPrivs func(user, group string) error
+	inv       scriptengine.Invoker
+	gate      scriptengine.Gate
 }
 
 // NewProcessModule returns a ProcessModule; inv and gate may be nil.
 type processModuleDeps struct {
-	ctx     context.Context
-	factory func(node domain.ProcessNode) ProcessHandle
-	exec    func(p domain.Process, env []string) error
-	inv     scriptengine.Invoker
-	gate    scriptengine.Gate
+	ctx       context.Context
+	factory   func(node domain.ProcessNode) ProcessHandle
+	exec      func(p domain.Process, env []string) error
+	dropPrivs func(user, group string) error
+	inv       scriptengine.Invoker
+	gate      scriptengine.Gate
 }
 
 func NewProcessModule(d processModuleDeps) *ProcessModule {
-	return &ProcessModule{ctx: d.ctx, factory: d.factory, exec: d.exec, inv: d.inv, gate: d.gate}
+	return &ProcessModule{ctx: d.ctx, factory: d.factory, exec: d.exec, dropPrivs: d.dropPrivs, inv: d.inv, gate: d.gate}
 }
 
 // Spawn launches a process and returns a script-visible handle.
@@ -64,6 +66,20 @@ type SpawnedProcess struct {
 // Exec replaces the current process image (PID 1); it never returns on success.
 func (m *ProcessModule) Exec(node domain.ProcessNode) error {
 	return m.exec(node.Process, os.Environ())
+}
+
+// DropPrivileges irreversibly switches ezx itself (PID 1) to user (and
+// optional group) and sets PR_SET_NO_NEW_PRIVS. Use after root-only init tasks
+// so multi-process supervised containers keep no root process alive.
+func (m *ProcessModule) DropPrivileges(user string, group ...string) error {
+	if m.dropPrivs == nil {
+		return fmt.Errorf("process.dropPrivileges is not supported")
+	}
+	g := ""
+	if len(group) > 0 {
+		g = group[0]
+	}
+	return m.dropPrivs(user, g)
 }
 
 // Start launches the process (idempotent) and watches cancellation.

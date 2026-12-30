@@ -3,10 +3,12 @@
 package posix
 
 import (
+	"os"
 	"os/exec"
 	osuser "os/user"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -155,5 +157,52 @@ func TestSupplementaryGroups(t *testing.T) {
 				t.Fatalf("supplementaryGroups(%q, 99999) = %v; missing group %d", lookup, gids, n)
 			}
 		}
+	}
+}
+
+func TestEnableNoNewPrivs(t *testing.T) {
+	if err := EnableNoNewPrivs(); err != nil {
+		t.Fatalf("EnableNoNewPrivs: %v", err)
+	}
+	data, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		t.Skipf("/proc/self/status unavailable: %v", err)
+	}
+	if !strings.Contains(string(data), "NoNewPrivs:\t1") {
+		t.Fatalf("expected NoNewPrivs:\\t1 in /proc/self/status")
+	}
+}
+
+func TestResolveCred_PasswdPrimaryGIDAndGroups(t *testing.T) {
+	cur, err := osuser.Current()
+	if err != nil {
+		t.Skipf("osuser.Current unavailable: %v", err)
+	}
+	wantUID, err := strconv.Atoi(cur.Uid)
+	if err != nil {
+		t.Skip(err)
+	}
+	wantGID, err := strconv.Atoi(cur.Gid)
+	if err != nil {
+		t.Skip(err)
+	}
+
+	uid, gid, err := resolveCred(cur.Username, "")
+	if err != nil {
+		t.Fatalf("resolveCred(%q, \"\"): %v", cur.Username, err)
+	}
+	if uid != wantUID || gid != wantGID {
+		t.Fatalf("resolveCred(%q, \"\") = (%d, %d), want (%d, %d)", cur.Username, uid, gid, wantUID, wantGID)
+	}
+
+	cmd := &exec.Cmd{}
+	if err := ApplyCredential(cmd, domain.Process{User: cur.Username}); err != nil {
+		t.Fatalf("ApplyCredential: %v", err)
+	}
+	if cmd.SysProcAttr == nil || cmd.SysProcAttr.Credential == nil {
+		t.Fatal("expected Credential to be populated")
+	}
+	if !slices.Contains(cmd.SysProcAttr.Credential.Groups, uint32(wantGID)) {
+		t.Fatalf("Credential.Groups = %v, want primary GID %d", cmd.SysProcAttr.Credential.Groups, wantGID)
 	}
 }

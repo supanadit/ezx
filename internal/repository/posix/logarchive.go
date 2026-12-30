@@ -73,14 +73,36 @@ func highestBackup(path string) int {
 	return highest
 }
 
+// rejectSymlink returns an error when path exists and is a symlink or non-regular file.
+func rejectSymlink(path string) error {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("refusing to follow symlink %q", path)
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("refusing to operate on non-regular file %q", path)
+	}
+	return nil
+}
+
 // shiftBackups renames path.i and path.i.gz to path.(i+1) and path.(i+1).gz for
 // i from highest down to 1, so the indexes free up for the new archive.
 func shiftBackups(path string, highest int) error {
 	for i := highest; i >= 1; i-- {
 		for _, ext := range backupExts {
 			from := fmt.Sprintf("%s.%d%s", path, i, ext)
-			if _, err := os.Stat(from); err != nil {
+			fi, err := os.Lstat(from)
+			if err != nil {
 				continue
+			}
+			if fi.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("refusing to shift symlink backup %q", from)
 			}
 			to := fmt.Sprintf("%s.%d%s", path, i+1, ext)
 			if err := os.Rename(from, to); err != nil {
@@ -97,6 +119,9 @@ func shiftBackups(path string, highest int) error {
 // signal, then calls CompressArchive/PruneBackups. Returns the archive path
 // (always the uncompressed path.1).
 func shiftAndRename(path string) (string, error) {
+	if err := rejectSymlink(path); err != nil {
+		return "", err
+	}
 	if err := shiftBackups(path, highestBackup(path)); err != nil {
 		return "", err
 	}
@@ -113,14 +138,23 @@ func shiftAndRename(path string) (string, error) {
 // copied, so a legacy oversized file is never read in full. The caller follows
 // with CompressArchive/PruneBackups. Returns the archive path.
 func copyTruncate(path string, keepTailBytes int64) (string, error) {
+	if err := rejectSymlink(path); err != nil {
+		return "", err
+	}
 	if err := shiftBackups(path, highestBackup(path)); err != nil {
 		return "", err
 	}
 	archive := path + ".1"
-	if err := copyActive(path, archive, keepTailBytes); err != nil {
+	src, err := openNoFollow(path, os.O_RDWR, 0)
+	if err != nil {
+		return "", fmt.Errorf("open active log %q: %w", path, err)
+	}
+	defer src.Close()
+	if err := copyActiveFile(src, path, archive, keepTailBytes); err != nil {
 		return "", err
 	}
-	if err := os.Truncate(path, 0); err != nil {
+	// Truncate the opened fd directly (no path-based TOCTOU race).
+	if err := src.Truncate(0); err != nil {
 		return "", fmt.Errorf("truncate active log %q: %w", path, err)
 	}
 	return archive, nil
@@ -134,7 +168,7 @@ func keepTail(path string, keepTailBytes int64) error {
 	if keepTailBytes <= 0 {
 		return nil
 	}
-	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	f, err := openNoFollow(path, os.O_RDWR, 0)
 	if err != nil {
 		return fmt.Errorf("open %q for tail: %w", path, err)
 	}
@@ -169,7 +203,7 @@ func keepTail(path string, keepTailBytes int64) error {
 // CompressArchive gzips path into path.gz (atomically, via a temp file in the
 // same directory) and removes path. Returns the .gz path.
 func compressArchive(path string) (string, error) {
-	src, err := os.Open(path)
+	src, err := openNoFollow(path, os.O_RDONLY, 0)
 	if err != nil {
 		return "", fmt.Errorf("open archive %q: %w", path, err)
 	}
@@ -236,16 +270,11 @@ func pruneBackups(path string, maxBackups int) error {
 	return nil
 }
 
-// copyActive copies path to dst, or only its last keepTailBytes bytes when
-// keepTailBytes > 0 (seeking past the head so a huge sparse file is not read).
-func copyActive(path, dst string, keepTailBytes int64) error {
-	src, err := os.Open(path)
-	if err != nil {
-		return fmt.Errorf("open active log %q: %w", path, err)
-	}
-	defer src.Close()
-
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+// copyActiveFile copies an already-opened source file to dst, or only its last
+// keepTailBytes bytes when keepTailBytes > 0 (seeking past the head so a huge
+// sparse file is not read).
+func copyActiveFile(src *os.File, path, dst string, keepTailBytes int64) error {
+	out, err := openNoFollow(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
 	if err != nil {
 		return fmt.Errorf("create archive %q: %w", dst, err)
 	}

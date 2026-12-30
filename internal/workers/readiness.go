@@ -7,12 +7,49 @@ import (
 	"github.com/supanadit/ezx/domain"
 )
 
+// inheritProbeCreds fills empty User/Group on p (and any nested Any/All
+// sub-probes) from the owning node's process credentials so exec probes run
+// unprivileged alongside their service rather than as root PID 1.
+func inheritProbeCreds(p domain.Probe, user, group string) domain.Probe {
+	if user == "" {
+		return p
+	}
+	if p.User == "" {
+		p.User = user
+		if p.Group == "" {
+			p.Group = group
+		}
+	}
+	if len(p.Any) > 0 {
+		anyCopy := make([]*domain.Probe, len(p.Any))
+		for i, sub := range p.Any {
+			if sub != nil {
+				c := inheritProbeCreds(*sub, user, group)
+				anyCopy[i] = &c
+			}
+		}
+		p.Any = anyCopy
+	}
+	if len(p.All) > 0 {
+		allCopy := make([]*domain.Probe, len(p.All))
+		for i, sub := range p.All {
+			if sub != nil {
+				c := inheritProbeCreds(*sub, user, group)
+				allCopy[i] = &c
+			}
+		}
+		p.All = allCopy
+	}
+	return p
+}
+
 // awaitReadiness runs the node's declarative readiness probe, returning whether
 // the node became ready. A single-attempt probe runs first so that the
 // "waiting for readiness" line is only printed when the app is genuinely not
 // ready yet (an app that is ready immediately never sees it).
 func (s *Service) awaitReadiness(ctx context.Context, node domain.ProcessNode) bool {
-	quick := *node.Readiness
+	base := inheritProbeCreds(*node.Readiness, node.Process.User, node.Process.Group)
+	quick := base
 	quick.MaxAttempts = 1
 	if ready, err := s.deps.Probes.Check(ctx, quick); ready {
 		return true
@@ -20,7 +57,7 @@ func (s *Service) awaitReadiness(ctx context.Context, node domain.ProcessNode) b
 		s.log.Warn("[%s] readiness probe error: %v", node.Name, err)
 	}
 	s.log.Info("[%s] waiting for readiness", node.Name)
-	ready, err := s.deps.Probes.Check(ctx, *node.Readiness)
+	ready, err := s.deps.Probes.Check(ctx, base)
 	if err != nil && ctx.Err() == nil {
 		s.log.Warn("[%s] readiness probe error: %v", node.Name, err)
 	}
@@ -97,11 +134,12 @@ func (s *Service) callReadinessFunc(co *coordinator, node domain.ProcessNode) bo
 
 // pollReadiness polls the probe and reports readiness on the health service
 // until ctx is cancelled or the probe is nil.
-func (s *Service) pollReadiness(ctx context.Context, probe *domain.Probe) {
+func (s *Service) pollReadiness(ctx context.Context, probe *domain.Probe, user, group string) {
 	if probe == nil {
 		return
 	}
-	interval := probe.Interval
+	p := inheritProbeCreds(*probe, user, group)
+	interval := p.Interval
 	if interval <= 0 {
 		interval = time.Second
 	}
@@ -111,7 +149,7 @@ func (s *Service) pollReadiness(ctx context.Context, probe *domain.Probe) {
 			return
 		case <-time.After(interval):
 		}
-		ready, err := s.deps.Probes.Check(ctx, *probe)
+		ready, err := s.deps.Probes.Check(ctx, p)
 		if err != nil {
 			s.log.Warn("health probe error: %v", err)
 		}

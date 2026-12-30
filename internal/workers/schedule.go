@@ -162,7 +162,8 @@ func (s *Service) runTick(d tickDeps) error {
 	// Gate: skip the tick while the probe fails (e.g. not-primary during a
 	// backup). The loop continues, so the next schedule/trigger re-checks.
 	if node.Scheduler.Gate != nil {
-		ok, err := s.deps.Probes.Check(ctx, *node.Scheduler.Gate)
+		gate := inheritProbeCreds(*node.Scheduler.Gate, node.Process.User, node.Process.Group)
+		ok, err := s.deps.Probes.Check(ctx, gate)
 		if err != nil {
 			s.log.Warn("[%s] scheduler gate error: %v", node.Name, err)
 		}

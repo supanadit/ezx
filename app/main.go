@@ -47,6 +47,15 @@ func main() {
 	rootCmd := terminal.NewRootCmd()
 	rootCmd.SetContext(ctx)
 
+	// Lock PR_SET_NO_NEW_PRIVS on ezx (inherited by every child) unless the
+	// operator explicitly opted out. This blocks setuid/file-cap escalation in
+	// non-root children while still allowing root ezx to drop privileges.
+	if os.Getenv("EZX_ALLOW_PRIVILEGE_ESCALATION") != "true" {
+		if err := posix.EnableNoNewPrivs(); err != nil {
+			fmt.Fprintln(os.Stderr, "warning: failed to enable no_new_privs:", err)
+		}
+	}
+
 	// The process-wide reaper (PID 1 init role): installs the subreaper and
 	// reaps zombies. Started immediately (before fx's OnStart runs the CLI) so
 	// spawned processes never hang waiting on an unstarted reaper.
@@ -257,6 +266,7 @@ func registerHostModules(
 			Log:          log,
 			Proc:         factory,
 			Execer:       adapter.Exec,
+			DropPrivs:    adapter.DropPrivileges,
 			Editors:      editor.NewService(adapter),
 			Probes:       adapter,
 			Chain:        sup,

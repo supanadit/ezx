@@ -202,3 +202,30 @@ func TestCompressArchiveEmpty(t *testing.T) {
 		t.Fatalf("gz content = %q, want empty", got)
 	}
 }
+
+func TestLogArchiveRejectsSymlinks(t *testing.T) {
+	dir := t.TempDir()
+	secret := filepath.Join(dir, "secret.txt")
+	write(t, secret, "do-not-touch")
+
+	link := filepath.Join(dir, "app.log")
+	if err := os.Symlink(secret, link); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	if _, err := shiftAndRename(link); err == nil {
+		t.Error("shiftAndRename should reject symlink")
+	}
+	if _, err := copyTruncate(link, 0); err == nil {
+		t.Error("copyTruncate should reject symlink")
+	}
+	if err := keepTail(link, 4); err == nil {
+		t.Error("keepTail should reject symlink")
+	}
+	if _, err := compressArchive(link); err == nil {
+		t.Error("compressArchive should reject symlink")
+	}
+	if got := read(t, secret); got != "do-not-touch" {
+		t.Fatalf("symlink target was modified: %q", got)
+	}
+}

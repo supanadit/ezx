@@ -34,6 +34,9 @@ func (a *Adapter) Build(p domain.Process, environ []string) ([]string, error) {
 // Exec replaces the current process image with the configured program.
 func (a *Adapter) Exec(p domain.Process, env []string) error { return Exec(p, env) }
 
+// DropPrivileges irreversibly drops ezx's own process privileges to user/group.
+func (a *Adapter) DropPrivileges(user, group string) error { return DropPrivileges(user, group) }
+
 // Check runs a readiness/health probe.
 func (a *Adapter) Check(ctx context.Context, p domain.Probe) (bool, error) {
 	return Check(ctx, p)

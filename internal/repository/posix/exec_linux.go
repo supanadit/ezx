@@ -13,7 +13,27 @@ import (
 	"github.com/supanadit/ezx/domain"
 	"github.com/supanadit/ezx/pkg/env"
 	"github.com/supanadit/ezx/pkg/fsx"
+	"golang.org/x/sys/unix"
 )
+
+// EnableNoNewPrivs sets Linux PR_SET_NO_NEW_PRIVS on the current process so
+// neither ezx nor any child it forks or execs can ever gain privileges via
+// setuid/setgid binaries or file capabilities. It does not prevent root ezx
+// from dropping privileges to a non-root user.
+func EnableNoNewPrivs() error {
+	return unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
+}
+
+// DropPrivileges irreversibly switches the current process (ezx) to the
+// requested user/group and locks PR_SET_NO_NEW_PRIVS. Intended for scripts
+// that finish root-only initialization (e.g. chowning volumes) and want PID 1
+// itself to run unprivileged for the rest of the container's lifetime.
+func DropPrivileges(user, group string) error {
+	if user == "" {
+		return fmt.Errorf("dropPrivileges requires a non-empty user")
+	}
+	return dropPrivileges(user, group)
+}
 
 // ExecErr wraps an exec failure with the requested binary path so the operator
 // can see which program could not be started. syscall.Exec returns a bare ENOENT
@@ -113,6 +133,9 @@ func dropPrivileges(user, group string) error {
 	if os.Geteuid() != uid || os.Getegid() != gid {
 		return fmt.Errorf("privilege drop for %q did not take effect (uid=%d gid=%d)", user, os.Geteuid(), os.Getegid())
 	}
+	if err := EnableNoNewPrivs(); err != nil {
+		return fmt.Errorf("set no_new_privs for %q: %w", user, err)
+	}
 	return nil
 }
 
@@ -153,8 +176,8 @@ func supplementaryGroups(user string, primaryGID int) ([]int, error) {
 	return out, nil
 }
 
-// ApplyCredential sets the process's runtime user/group on the command when
-// the process specifies a User.
+// ApplyCredential sets the process's runtime user/group (and supplementary
+// groups) on the command when the process specifies a User.
 func ApplyCredential(cmd *exec.Cmd, p domain.Process) error {
 	if p.User == "" {
 		return nil
@@ -163,8 +186,23 @@ func ApplyCredential(cmd *exec.Cmd, p domain.Process) error {
 	if err != nil {
 		return err
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)},
+	gids, err := supplementaryGroups(p.User, gid)
+	if err != nil {
+		return err
+	}
+	groups := make([]uint32, 0, len(gids))
+	for _, g := range gids {
+		if g >= 0 {
+			groups = append(groups, uint32(g))
+		}
+	}
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.Credential = &syscall.Credential{
+		Uid:    uint32(uid),
+		Gid:    uint32(gid),
+		Groups: groups,
 	}
 	return nil
 }
@@ -190,8 +228,18 @@ func resolveCred(user, group string) (uid, gid int, err error) {
 		}
 		return uid, gid, nil
 	}
-	gid = uid
-	return uid, gid, nil
+	// Resolve the user's real primary GID from /etc/passwd when present; fall
+	// back to gid == uid for numeric UIDs that have no passwd entry.
+	if u, err := osuser.Lookup(user); err == nil {
+		if g, err := strconv.Atoi(u.Gid); err == nil {
+			return uid, g, nil
+		}
+	} else if u, err := osuser.LookupId(strconv.Itoa(uid)); err == nil {
+		if g, err := strconv.Atoi(u.Gid); err == nil {
+			return uid, g, nil
+		}
+	}
+	return uid, uid, nil
 }
 
 // resolveBinary reports whether the binary exists and is executable, without

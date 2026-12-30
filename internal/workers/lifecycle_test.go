@@ -75,3 +75,26 @@ func TestInvalidForwardSignalsDrainsProcess(t *testing.T) {
 		t.Fatal("expected already-started process to be drained on invalid ForwardSignals")
 	}
 }
+
+func TestInheritProbeCreds(t *testing.T) {
+	nestedExplicit := &domain.Probe{Type: domain.ProbeTypeExec, Exec: []string{"/bin/true"}, User: "custom"}
+	nestedInherited := &domain.Probe{Type: domain.ProbeTypeExec, Exec: []string{"/bin/true"}}
+	orig := domain.Probe{
+		Any: []*domain.Probe{nestedExplicit, nestedInherited},
+	}
+
+	got := inheritProbeCreds(orig, "postgres", "postgres")
+	if got.User != "postgres" || got.Group != "postgres" {
+		t.Fatalf("top-level probe creds = (%q, %q), want (postgres, postgres)", got.User, got.Group)
+	}
+	if got.Any[0].User != "custom" {
+		t.Fatalf("explicit sub-probe user overridden: %q", got.Any[0].User)
+	}
+	if got.Any[1].User != "postgres" || got.Any[1].Group != "postgres" {
+		t.Fatalf("inherited sub-probe creds = (%q, %q), want (postgres, postgres)", got.Any[1].User, got.Any[1].Group)
+	}
+	// Original sub-probe slice must not be mutated in place.
+	if nestedInherited.User != "" {
+		t.Fatalf("original probe mutated: %q", nestedInherited.User)
+	}
+}

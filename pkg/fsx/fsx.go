@@ -151,17 +151,47 @@ func Rename(oldPath, newPath string) error {
 	return os.Rename(oldPath, newPath)
 }
 
-// WriteFile writes data to path, creating missing parent directories first. It
-// returns the absolute path. The file is created with perm bits.
+// WriteFile writes data to path atomically (via a 0600 temp file in the target
+// directory, chmodded to perm before rename), creating missing parent
+// directories first. Writing via a private temp file avoids any brief
+// world-readable window when creating or tightening restrictive files (e.g. 0600
+// secrets) and avoids writing through an attacker-placed symlink at path.
 func WriteFile(path string, data []byte, perm os.FileMode) (string, error) {
-	if dir := filepath.Dir(path); dir != "" && dir != "." {
+	dir := filepath.Dir(path)
+	if dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return "", err
 		}
 	}
-	if err := os.WriteFile(path, data, perm); err != nil {
+	if dir == "" {
+		dir = "."
+	}
+	tmp, err := os.CreateTemp(dir, ".ezx-write-*")
+	if err != nil {
 		return "", err
 	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return "", err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return "", err
+	}
+	if err := tmp.Close(); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return "", err
+	}
+	cleanup = false
 	return path, nil
 }
 

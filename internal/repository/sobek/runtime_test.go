@@ -56,6 +56,7 @@ func registerTestHostModule(d testHostDeps) {
 			Log:          log,
 			Proc:         func(n domain.ProcessNode) script.ProcessHandle { return factory(n) },
 			Execer:       adapter.Exec,
+			DropPrivs:    adapter.DropPrivileges,
 			Editors:      testEditors{adapter},
 			Probes:       adapter,
 			Chain:        orch,

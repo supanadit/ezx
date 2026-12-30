@@ -96,6 +96,9 @@ func checkExec(ctx context.Context, probe domain.Probe) (bool, error) {
 	cmdCtx, cancel := context.WithTimeout(ctx, probe.Timeout)
 	defer cancel()
 	cmd := exec.CommandContext(cmdCtx, probe.Exec[0], probe.Exec[1:]...)
+	if err := ApplyCredential(cmd, domain.Process{User: probe.User, Group: probe.Group}); err != nil {
+		return false, err
+	}
 	// Probe env: inherit the parent, then append the probe's KEY=VALUE entries
 	// (e.g. PGPASSWORD=... so a psql gate can authenticate without a shell
 	// wrapper or a .pgpass file).
