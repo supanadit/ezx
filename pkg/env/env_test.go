@@ -2,6 +2,7 @@ package env
 
 import (
 	"reflect"
+	"regexp"
 	"testing"
 )
 
@@ -276,5 +277,29 @@ func TestFilterInputNotModified(t *testing.T) {
 func TestFilterInvalidPattern(t *testing.T) {
 	if _, err := Filter([]string{"A=1"}, nil, []string{"("}); err == nil {
 		t.Fatal("Filter with invalid pattern should return error")
+	}
+}
+
+func TestIndexAndEnumerateRE(t *testing.T) {
+	environ := []string{"A=1", "B=", "A=2", "MALFORMED", "REDIS_HOST=h", "REDIS_PORT=6379"}
+
+	ix := NewIndex(environ)
+	if v, ok := ix.Lookup("A"); !ok || v != "1" {
+		t.Fatalf("Index.Lookup(A) = %q, %v; want \"1\", true (first occurrence)", v, ok)
+	}
+	if !ix.IsSet("A") || ix.IsSet("B") || ix.IsSet("MISSING") {
+		t.Fatal("Index.IsSet semantics mismatch")
+	}
+	if !ix.HasValue("REDIS_HOST", "h") || ix.HasValue("REDIS_HOST", "x") {
+		t.Fatal("Index.HasValue semantics mismatch")
+	}
+	if ix.Get("B", "def") != "def" || ix.Get("A", "def") != "1" {
+		t.Fatal("Index.Get default handling mismatch")
+	}
+
+	re := regexp.MustCompile(`^REDIS_(.+)$`)
+	matches := EnumerateRE(re, environ)
+	if len(matches) != 2 || matches[0].Captures[1] != "HOST" || matches[1].Value != "6379" {
+		t.Fatalf("EnumerateRE = %+v", matches)
 	}
 }

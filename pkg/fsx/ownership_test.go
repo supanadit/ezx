@@ -57,3 +57,19 @@ func TestChownNumericOwner(t *testing.T) {
 		t.Fatalf("chown(%q) to own uid:gid: %v", owner+":"+owner, err)
 	}
 }
+
+func TestResolveOwnerAndApply(t *testing.T) {
+	uid := os.Getuid()
+	o, err := ResolveOwner(strconv.Itoa(uid) + ":" + strconv.Itoa(uid))
+	if err != nil || o.UID != uid || o.GID != uid {
+		t.Fatalf("ResolveOwner = %+v, %v; want uid/gid %d", o, err, uid)
+	}
+	if _, err := ResolveOwner("no-such-user-ezx"); err == nil {
+		t.Fatalf("ResolveOwner(unknown user) error = nil, want error")
+	}
+	target := filepath.Join(t.TempDir(), "conf")
+	write(t, target, "x\n")
+	if err := o.Apply(target); err != nil {
+		t.Fatalf("Owner.Apply to own uid: %v", err)
+	}
+}

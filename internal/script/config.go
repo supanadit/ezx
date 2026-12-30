@@ -1,15 +1,6 @@
 package script
 
-import "github.com/supanadit/ezx/pkg/config"
-
-// ConfigService is the consumer-owned port for declarative config building
-// (R10): the delivery layer declares what it needs and never imports the
-// concrete config module.
-type ConfigService interface {
-	Build(spec map[string]any) (string, error)
-	Builder(o config.Options) *config.Builder
-	Yaml(obj map[string]any, indent int) (string, error)
-}
+import pkgconfig "github.com/supanadit/ezx/pkg/config"
 
 // ConfigModule exposes ezx.config: a format-agnostic config-file builder for
 // scripts. It replaces fragile multiline template strings with declarative JS
@@ -29,18 +20,16 @@ type ConfigService interface {
 //     valueFormat: "auto",
 //     properties: { listen_addresses: "*", port: "5432", shared_buffers: "256MB" },
 //     });
-type ConfigModule struct {
-	svc ConfigService
-}
+type ConfigModule struct{}
 
-// NewConfigModule returns a ConfigModule backed by the given port.
-func NewConfigModule(svc ConfigService) *ConfigModule { return &ConfigModule{svc: svc} }
+// NewConfigModule returns a ConfigModule.
+func NewConfigModule() *ConfigModule { return &ConfigModule{} }
 
 // Build serializes a declarative config spec to a string. Order of map-backed
 // Properties and Sections is sorted for determinism; pass them as an array of
 // [key, value] pairs to preserve insertion order. A property whose value is an
 // array emits one line per element (repeating keys like sshd's ListenAddress).
-func (m *ConfigModule) Build(spec map[string]any) (string, error) { return m.svc.Build(spec) }
+func (m *ConfigModule) Build(spec map[string]any) (string, error) { return pkgconfig.Build(spec) }
 
 // Builder returns a mutable, fluent config builder. Options may carry
 // separator (default " = ") and valueFormat ("none", "quote", "auto").
@@ -50,27 +39,25 @@ func (m *ConfigModule) Build(spec map[string]any) (string, error) { return m.svc
 //	const g = b.section("global");
 //	g.set("repo1-retention-full", "2");
 //	g.setFromEnv("PGBACKREST_PROCESS_MAX", "process-max");
-func (m *ConfigModule) Builder(opts ...map[string]any) *config.Builder {
-	o := config.Options{}
+func (m *ConfigModule) Builder(opts ...map[string]any) *pkgconfig.Builder {
+	o := pkgconfig.Options{}
 	if len(opts) > 0 && opts[0] != nil {
 		if v, _ := opts[0]["separator"].(string); v != "" {
 			o.Separator = v
 		}
 		o.ValueFormat, _ = opts[0]["valueFormat"].(string)
 	}
-	return m.svc.Builder(o)
+	return pkgconfig.NewBuilder().WithOptions(o)
 }
 
 // YamlModule exposes ezx.yaml: a generic YAML builder for scripts. Scripts
 // construct a plain JS object tree (nested maps/arrays/scalars) and yaml.build
 // serializes it to a human-readable YAML string, handling indentation, quoting
 // (e.g. "on"/"off", numbers stay bare), and lists.
-type YamlModule struct {
-	svc ConfigService
-}
+type YamlModule struct{}
 
-// NewYamlModule returns a YamlModule backed by the given port.
-func NewYamlModule(svc ConfigService) *YamlModule { return &YamlModule{svc: svc} }
+// NewYamlModule returns a YamlModule.
+func NewYamlModule() *YamlModule { return &YamlModule{} }
 
 // Build serializes a JS object tree to a YAML string. An optional second
 // argument may carry { indent: N } to override the default 2-space indent.
@@ -81,5 +68,5 @@ func (m *YamlModule) Build(obj map[string]any, opts ...map[string]any) (string, 
 			indent = n
 		}
 	}
-	return m.svc.Yaml(obj, indent)
+	return pkgconfig.MarshalYAML(obj, indent)
 }

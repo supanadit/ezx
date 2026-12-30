@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/supanadit/ezx/domain"
+	"github.com/supanadit/ezx/internal/workers"
 	"github.com/supanadit/ezx/pkg/cron"
 	"github.com/supanadit/ezx/pkg/scriptengine"
 )
@@ -18,11 +19,9 @@ type ChainRunner interface {
 	Run(ctx context.Context, chain domain.ProcessChain) error
 }
 
-// ChainService normalizes and validates a process chain (consumer-owned port).
-type ChainService interface {
-	Normalize(c domain.ProcessChain) (domain.ProcessChain, error)
-	Validate(c domain.ProcessChain) error
-}
+// ChainService normalizes and validates a process chain (the supervisor's
+// port, shared so both callers depend on one definition).
+type ChainService = workers.ChainService
 
 // ChainModule exposes ezx.chain: run(chain) runs a declarative process graph via
 // the supervisor. It is the optional high-level helper — scripts

@@ -9,20 +9,14 @@ import (
 	"time"
 
 	"github.com/supanadit/ezx/domain"
+	"github.com/supanadit/ezx/internal/workers"
 	"github.com/supanadit/ezx/pkg/scriptengine"
 	"github.com/supanadit/ezx/pkg/signals"
 )
 
-// ProcessHandle is the consumer-owned port for one node's process handle.
-type ProcessHandle interface {
-	Start(ctx context.Context, env []string, lc domain.LogConfig) error
-	Wait() (int, error)
-	Signal(sig os.Signal) error
-	Kill() error
-	PID() int
-	Done() <-chan struct{}
-	Output() (stdout, stderr string)
-}
+// ProcessHandle is the consumer-owned port for one node's process handle. It
+// is the supervisor's NodeProcess port: one definition shared by both callers.
+type ProcessHandle = workers.NodeProcess
 
 // ProcessModule exposes ezx.process: spawn a process and get a handle, plus the
 // run/capture/shell one-shot helpers.

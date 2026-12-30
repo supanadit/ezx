@@ -33,18 +33,27 @@ func TestProcessRunningAndZombies(t *testing.T) {
 
 func TestDiskFree(t *testing.T) {
 	dir := t.TempDir()
-	pct, err := diskFreePercent(dir)
+	pct, mb, err := diskFree(dir)
 	if err != nil {
-		t.Fatalf("diskFreePercent: %v", err)
+		t.Fatalf("diskFree: %v", err)
 	}
 	if pct < 0 || pct > 100 {
-		t.Fatalf("diskFreePercent = %d, want 0-100", pct)
-	}
-	mb, err := diskFreeMB(dir)
-	if err != nil {
-		t.Fatalf("diskFreeMB: %v", err)
+		t.Fatalf("free percent = %d, want 0-100", pct)
 	}
 	if mb < 0 {
-		t.Fatalf("diskFreeMB = %d, want >= 0", mb)
+		t.Fatalf("free MB = %d, want >= 0", mb)
+	}
+}
+
+func TestIsNumeric(t *testing.T) {
+	for _, s := range []string{"1", "12345", "999999"} {
+		if !isNumeric(s) {
+			t.Errorf("isNumeric(%q) = false, want true", s)
+		}
+	}
+	for _, s := range []string{"", "self", "12a", "a12", "12.4", " 12"} {
+		if isNumeric(s) {
+			t.Errorf("isNumeric(%q) = true, want false", s)
+		}
 	}
 }

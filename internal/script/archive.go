@@ -10,17 +10,11 @@ import (
 	"github.com/supanadit/ezx/pkg/archive"
 )
 
-// ArchiveService is the consumer-owned port for archive work (R10).
-type ArchiveService interface {
-	Extract(path, dest string, opts archive.ExtractOptions) error
-	Create(path string, sources []archive.ArchiveSource, opts archive.CreateOptions) error
-}
+// ArchiveModule exposes ezx.archive over pkg/archive.
+type ArchiveModule struct{}
 
-// ArchiveModule exposes ezx.archive.
-type ArchiveModule struct{ svc ArchiveService }
-
-// NewArchiveModule returns an ArchiveModule backed by the given archive port.
-func NewArchiveModule(svc ArchiveService) *ArchiveModule { return &ArchiveModule{svc: svc} }
+// NewArchiveModule returns an ArchiveModule.
+func NewArchiveModule() *ArchiveModule { return &ArchiveModule{} }
 
 // extractOpts holds options for archive.extract.
 type extractOpts struct {
@@ -41,7 +35,7 @@ func (m *ArchiveModule) Extract(path, dest string, opts ...extractOpts) error {
 		eo.Mode = os.FileMode(opts[0].Mode)
 		eo.StripComponents = opts[0].StripComponents
 	}
-	return m.svc.Extract(path, dest, eo)
+	return archive.ArchiveExtract(path, dest, eo)
 }
 
 // archiveSource is one entry added by archive.create: { source, dest }.
@@ -82,5 +76,5 @@ func (m *ArchiveModule) Create(path string, entries []any, opts ...createOpts) e
 			return fmt.Errorf("archive.create: entry %d must be a path string or { source, dest }", i)
 		}
 	}
-	return m.svc.Create(path, sources, co)
+	return archive.ArchiveCreate(path, sources, co)
 }

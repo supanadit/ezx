@@ -5,6 +5,7 @@
 package script
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"time"
@@ -12,17 +13,11 @@ import (
 	"github.com/supanadit/ezx/pkg/fetch"
 )
 
-// NetService is the consumer-owned port for outbound HTTP work (R10).
-type NetService interface {
-	Request(opts fetch.HTTPOptions) (*fetch.HTTPResult, error)
-	Download(url, dest string, opts fetch.DownloadOptions) (int64, string, error)
-}
+// NetModule exposes ezx.net over pkg/fetch, bound to the script's context.
+type NetModule struct{ ctx context.Context }
 
-// NetModule exposes ezx.net.
-type NetModule struct{ svc NetService }
-
-// NewNetModule returns a NetModule backed by the given net port.
-func NewNetModule(svc NetService) *NetModule { return &NetModule{svc: svc} }
+// NewNetModule returns a NetModule whose requests are bound to ctx.
+func NewNetModule(ctx context.Context) *NetModule { return &NetModule{ctx: ctx} }
 
 // httpOpts mirrors the options accepted by net.http.
 type httpOpts struct {
@@ -71,7 +66,7 @@ func (m *NetModule) HTTP(opts httpOpts) (map[string]any, error) {
 	} else {
 		ro.FollowRedirects = true
 	}
-	res, err := m.svc.Request(ro)
+	res, err := fetch.HTTPRequest(m.ctx, ro)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +115,7 @@ func (m *NetModule) Download(url, dest string, opts ...downloadOpts) (map[string
 		do.VerifySha256 = opts[0].VerifySha256
 		do.Headers = opts[0].Headers
 	}
-	n, digest, err := m.svc.Download(url, dest, do)
+	n, digest, err := fetch.Download(m.ctx, url, dest, do)
 	if err != nil {
 		return nil, err
 	}

@@ -13,8 +13,8 @@ import (
 // locks the channel wrapper's forwarding.
 type testEditorService struct{}
 
-func (testEditorService) Open(path string, opts ...edit.Options) *edit.Editor {
-	return edit.New(scriptTestFile{path: path}, opts...)
+func (testEditorService) OpenFileEditor(path string) edit.File {
+	return scriptTestFile{path: path}
 }
 
 type scriptTestFile struct{ path string }

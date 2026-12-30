@@ -1,140 +1,86 @@
 package posix
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"regexp"
 	"strings"
 
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/pkg/env"
 )
 
-// FileOperationApplier applies one declarative FileOperation to a target path.
-type FileOperationApplier struct{}
+// fileDoc is an in-memory view of one target file, loaded on first read. A
+// provisioning rule applies every operation to the same doc and writes it back
+// once instead of rewriting the file per operation.
+type fileDoc struct {
+	path    string
+	content string
+	loaded  bool
+	dirty   bool
+	// mkdirs ensures the parent directory exists before writing (replace/copy).
+	mkdirs bool
+}
 
-// Apply dispatches a single operation, expanding FromEnv/FromEnvPattern into one or more executions.
-func (FileOperationApplier) Apply(op domain.FileOperation, target string, permission os.FileMode, owner string) error {
-	sources, err := resolveSources(op)
-	if err != nil {
-		return err
+func (d *fileDoc) load() error {
+	if d.loaded {
+		return nil
 	}
-	for _, src := range sources {
-		// FileOpCopy resolves the destination Path per-source because it may reference
-		// ${value} (e.g., copying to a filename derived from the env var value).
-		opTarget := target
-		if op.Type == domain.FileOpCopy {
-			opTarget = interpolate(target, src)
-			if err := ensureParentDir(opTarget); err != nil {
-				return err
-			}
-			if err := executeOperation(op, opTarget, src); err != nil {
-				return err
-			}
-			if err := applyPermissionAndOwner(opTarget, permission, owner); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := executeOperation(op, opTarget, src); err != nil {
+	data, err := os.ReadFile(d.path)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
+		d.content = ""
+	} else {
+		d.content = string(data)
 	}
+	d.loaded = true
 	return nil
 }
 
-// resolveSources returns the list of value sources for an operation: one for FromEnv,
-// one per match for FromEnvPattern, or a single literal source.
-func resolveSources(op domain.FileOperation) ([]envSource, error) {
-	switch {
-	case op.FromEnvPattern != "":
-		matches, err := env.Enumerate(os.Environ(), op.FromEnvPattern)
-		if err != nil {
-			return nil, fmt.Errorf("invalid FromEnvPattern %q: %w", op.FromEnvPattern, err)
-		}
-		var sources []envSource
-		for _, m := range matches {
-			captured := m.Captures[1]
-			var nameTransform string
-			if op.NameTransformFunc != nil {
-				nameTransform = op.NameTransformFunc(captured)
-			} else {
-				nameTransform = applyNameTransform(captured, op.NameTransform)
-			}
-			sources = append(sources, envSource{
-				value:    m.Value,
-				captures: m.Captures[1:],
-				name:     nameTransform,
-			})
-		}
-		return sources, nil
-	case op.FromEnv != "":
-		value, ok := os.LookupEnv(op.FromEnv)
-		if !ok {
-			return nil, nil
-		}
-		return []envSource{{value: value}}, nil
-	default:
-		return []envSource{{value: op.Value}}, nil
+func (d *fileDoc) contentString() (string, error) {
+	if err := d.load(); err != nil {
+		return "", err
 	}
+	return d.content, nil
 }
 
-// executeOperation runs one operation with a resolved source.
-func executeOperation(op domain.FileOperation, target string, src envSource) error {
-	switch op.Type {
-	case domain.FileOpCopy:
-		return opCopy(op, target, src)
-	case domain.FileOpReplace:
-		return opReplace(target, op, src)
-	case domain.FileOpAppend:
-		return opAppend(target, op, src)
-	case domain.FileOpRemove:
-		return opRemove(target, op, src)
-	case domain.FileOpEnsure:
-		return opEnsure(target, op, src)
-	case domain.FileOpSetProperty:
-		return opSetProperty(target, op, src)
-	case domain.FileOpInsertBefore:
-		return opInsert(target, op, src, false)
-	case domain.FileOpInsertAfter:
-		return opInsert(target, op, src, true)
-	case domain.FileOpReplaceBlock:
-		return opReplaceBlock(target, op, src)
-	case domain.FileOpSetBlock:
-		return opSetBlock(target, op, src)
-	default:
-		return fmt.Errorf("unsupported operation type %q", op.Type)
+// lines returns the doc's lines with the readLines semantics (trailing newline
+// stripped, empty file yields no lines).
+func (d *fileDoc) lines() ([]string, error) {
+	if err := d.load(); err != nil {
+		return nil, err
 	}
+	if d.content == "" {
+		return nil, nil
+	}
+	return strings.Split(strings.TrimRight(d.content, "\n"), "\n"), nil
 }
 
-// opReplace overwrites the entire file content.
-func opReplace(target string, op domain.FileOperation, src envSource) error {
-	content := interpolateFormatted(src.value, src, domain.ValueFormatRaw, op.ValueTransformFunc)
-	if err := ensureParentDir(target); err != nil {
+func (d *fileDoc) setContent(content string) {
+	d.content = content
+	d.loaded = true
+	d.dirty = true
+}
+
+// setLines replaces the content with lines, writeLines semantics (single
+// trailing newline, empty stays empty).
+func (d *fileDoc) setLines(lines []string) {
+	out := strings.Join(lines, "\n")
+	if out != "" {
+		out += "\n"
+	}
+	d.setContent(out)
+}
+
+// append appends content, ensuring a leading newline when the existing file
+// does not end with one.
+func (d *fileDoc) append(content string) error {
+	if err := d.load(); err != nil {
 		return err
 	}
-	return os.WriteFile(target, []byte(content), 0o644)
-}
-
-// opAppend appends interpolated value(s) to the file.
-func opAppend(target string, op domain.FileOperation, src envSource) error {
-	value := resolveContent(op, src)
-	if value == "" && op.FromEnv == "" && op.FromEnvPattern == "" {
-		value = src.value
-	}
-	return appendContent(target, value)
-}
-
-// appendContent appends content to a file, ensuring a leading newline when needed.
-func appendContent(target, content string) error {
-	existing, err := readContent(target)
-	if err != nil {
-		return err
-	}
-	out := existing
+	out := d.content
 	if out != "" && !strings.HasSuffix(out, "\n") {
 		out += "\n"
 	}
@@ -144,17 +90,124 @@ func appendContent(target, content string) error {
 			out += "\n"
 		}
 	}
-	return os.WriteFile(target, []byte(out), 0o644)
+	d.setContent(out)
+	return nil
+}
+
+func (d *fileDoc) write() error {
+	if !d.dirty {
+		return nil
+	}
+	if d.mkdirs {
+		if err := ensureParentDir(d.path); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(d.path, []byte(d.content), 0o644)
+}
+
+// FileOperationApplier applies one declarative FileOperation to a target path.
+type FileOperationApplier struct{}
+
+// Apply dispatches a single operation, expanding FromEnv/FromEnvPattern into one or more executions.
+func (FileOperationApplier) Apply(op domain.FileOperation, target string, permission os.FileMode, owner string) error {
+	doc := &fileDoc{path: target}
+	perm := &filePerm{perm: permission, owner: owner}
+	if err := applyOp(doc, op, perm, newEnvContext(os.Environ())); err != nil {
+		return err
+	}
+	return doc.write()
+}
+
+// applyOp runs one operation against doc without flushing it. Copy operations
+// resolve their destination per source and are written immediately, since the
+// destination path itself may be interpolated from the env var.
+func applyOp(doc *fileDoc, op domain.FileOperation, perm *filePerm, ec envContext) error {
+	sources, err := resolveSources(op, ec)
+	if err != nil {
+		return err
+	}
+	for _, src := range sources {
+		if op.Type == domain.FileOpCopy {
+			opTarget := interpolate(doc.path, src)
+			if err := ensureParentDir(opTarget); err != nil {
+				return err
+			}
+			dst := &fileDoc{path: opTarget}
+			if err := opCopy(dst, op, src); err != nil {
+				return err
+			}
+			if err := dst.write(); err != nil {
+				return err
+			}
+			if err := perm.apply(opTarget); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := executeOperation(doc, op, src); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// resolveSources returns the list of value sources for a file operation.
+func resolveSources(op domain.FileOperation, ec envContext) ([]envSource, error) {
+	return resolveEnvSources(ec, op.FromEnv, op.FromEnvPattern, op.Value, true, op.NameTransform, op.NameTransformFunc)
+}
+
+// executeOperation runs one operation with a resolved source.
+func executeOperation(doc *fileDoc, op domain.FileOperation, src envSource) error {
+	switch op.Type {
+	case domain.FileOpReplace:
+		return opReplace(doc, op, src)
+	case domain.FileOpAppend:
+		return opAppend(doc, op, src)
+	case domain.FileOpRemove:
+		return opRemove(doc, op, src)
+	case domain.FileOpEnsure:
+		return opEnsure(doc, op, src)
+	case domain.FileOpSetProperty:
+		return opSetProperty(doc, op, src)
+	case domain.FileOpInsertBefore:
+		return opInsert(doc, op, src, false)
+	case domain.FileOpInsertAfter:
+		return opInsert(doc, op, src, true)
+	case domain.FileOpReplaceBlock:
+		return opReplaceBlock(doc, op, src)
+	case domain.FileOpSetBlock:
+		return opSetBlock(doc, op, src)
+	default:
+		return fmt.Errorf("unsupported operation type %q", op.Type)
+	}
+}
+
+// opReplace overwrites the entire doc content.
+func opReplace(doc *fileDoc, op domain.FileOperation, src envSource) error {
+	content := interpolateFormatted(src.value, src, domain.ValueFormatRaw, op.ValueTransformFunc)
+	doc.mkdirs = true
+	doc.setContent(content)
+	return nil
+}
+
+// opAppend appends interpolated value(s) to the doc.
+func opAppend(doc *fileDoc, op domain.FileOperation, src envSource) error {
+	value := resolveContent(op, src)
+	if value == "" && op.FromEnv == "" && op.FromEnvPattern == "" {
+		value = src.value
+	}
+	return doc.append(value)
 }
 
 // opRemove removes all lines matching the interpolated Pattern.
-func opRemove(target string, op domain.FileOperation, src envSource) error {
+func opRemove(doc *fileDoc, op domain.FileOperation, src envSource) error {
 	pattern := interpolate(op.Pattern, src)
 	re, err := regexp.Compile(pattern)
 	if err != nil {
 		return fmt.Errorf("invalid Pattern %q: %w", pattern, err)
 	}
-	lines, err := readLines(target)
+	lines, err := doc.lines()
 	if err != nil {
 		return err
 	}
@@ -164,16 +217,17 @@ func opRemove(target string, op domain.FileOperation, src envSource) error {
 			kept = append(kept, line)
 		}
 	}
-	return writeLines(target, kept)
+	doc.setLines(kept)
+	return nil
 }
 
 // opEnsure ensures an interpolated line exists; appends if not found.
-func opEnsure(target string, op domain.FileOperation, src envSource) error {
+func opEnsure(doc *fileDoc, op domain.FileOperation, src envSource) error {
 	value := resolveContent(op, src)
 	if value == "" {
 		return nil
 	}
-	lines, err := readLines(target)
+	lines, err := doc.lines()
 	if err != nil {
 		return err
 	}
@@ -182,11 +236,11 @@ func opEnsure(target string, op domain.FileOperation, src envSource) error {
 			return nil
 		}
 	}
-	return appendContent(target, value)
+	return doc.append(value)
 }
 
 // opSetProperty removes lines matching Pattern, then appends Value.
-func opSetProperty(target string, op domain.FileOperation, src envSource) error {
+func opSetProperty(doc *fileDoc, op domain.FileOperation, src envSource) error {
 	pattern := interpolate(op.Pattern, src)
 	re, err := regexp.Compile(pattern)
 	if err != nil {
@@ -197,7 +251,7 @@ func opSetProperty(target string, op domain.FileOperation, src envSource) error 
 		return nil
 	}
 
-	lines, err := readLines(target)
+	lines, err := doc.lines()
 	if err != nil {
 		return err
 	}
@@ -207,15 +261,13 @@ func opSetProperty(target string, op domain.FileOperation, src envSource) error 
 			kept = append(kept, line)
 		}
 	}
-	if err := writeLines(target, kept); err != nil {
-		return err
-	}
-	return appendContent(target, value)
+	doc.setLines(kept)
+	return doc.append(value)
 }
 
 // opInsert inserts Value before (or after) the first line matching Pattern.
 // Not idempotent — designed for run-once container-start scripts.
-func opInsert(target string, op domain.FileOperation, src envSource, after bool) error {
+func opInsert(doc *fileDoc, op domain.FileOperation, src envSource, after bool) error {
 	pattern := interpolate(op.Pattern, src)
 	re, err := regexp.Compile(pattern)
 	if err != nil {
@@ -227,7 +279,7 @@ func opInsert(target string, op domain.FileOperation, src envSource, after bool)
 	}
 	insertLines := splitValueLines(value)
 
-	lines, err := readLines(target)
+	lines, err := doc.lines()
 	if err != nil {
 		return err
 	}
@@ -246,7 +298,8 @@ func opInsert(target string, op domain.FileOperation, src envSource, after bool)
 				out = append(out, insertLines...)
 				out = append(out, lines[i:]...)
 			}
-			return writeLines(target, out)
+			doc.setLines(out)
+			return nil
 		}
 	}
 	return nil
@@ -262,24 +315,16 @@ func splitValueLines(value string) []string {
 	return lines
 }
 
-// opCopy copies a file from the interpolated Source to the target.
-func opCopy(op domain.FileOperation, target string, src envSource) error {
+// opCopy copies a file from the interpolated Source to the doc's target.
+func opCopy(doc *fileDoc, op domain.FileOperation, src envSource) error {
 	source := interpolate(op.Source, src)
 	if source == "" {
 		return errors.New("FileOpCopy requires Source")
 	}
-	in, err := os.Open(source)
+	data, err := os.ReadFile(source)
 	if err != nil {
 		return fmt.Errorf("open source %q: %w", source, err)
 	}
-	defer in.Close()
-
-	if err := ensureParentDir(target); err != nil {
-		return err
-	}
-	var buf bytes.Buffer
-	if _, err := io.Copy(&buf, in); err != nil {
-		return err
-	}
-	return os.WriteFile(target, buf.Bytes(), 0o644)
+	doc.setContent(string(data))
+	return nil
 }

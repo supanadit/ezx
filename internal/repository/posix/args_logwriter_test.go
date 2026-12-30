@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/supanadit/ezx/domain"
 )
 
 // writeAll writes p to w, failing the test on error.
@@ -273,4 +275,50 @@ func TestRotatingWriterConcurrentWriteClose(t *testing.T) {
 		_ = w.Close()
 	}()
 	wg.Wait()
+}
+
+// TestResolveEnvSourcesParity pins that arg ops and file ops share one
+// FromEnvPattern resolver: same captures, transformed names, and values.
+func TestResolveEnvSourcesParity(t *testing.T) {
+	environ := []string{"APP_FOO=one", "APP_BAR=two", "LITERAL=lit"}
+	ec := newEnvContext(environ)
+
+	fileSrcs, err := resolveSources(domain.FileOperation{
+		FromEnvPattern: `^APP_(.+)$`,
+		NameTransform:  domain.NameTransformLower,
+	}, ec)
+	if err != nil {
+		t.Fatalf("resolveSources: %v", err)
+	}
+	if len(fileSrcs) != 2 ||
+		fileSrcs[0].name != "foo" || fileSrcs[0].value != "one" || fileSrcs[0].captures[0] != "FOO" ||
+		fileSrcs[1].name != "bar" || fileSrcs[1].value != "two" {
+		t.Fatalf("file sources = %+v", fileSrcs)
+	}
+
+	args, err := executeArgOperation(domain.ArgOperation{
+		FromEnvPattern: `^APP_(.+)$`,
+		NameTransform:  domain.NameTransformLower,
+		Format:         domain.ArgFormatFlagValue,
+		Flag:           "--label",
+		Value:          "${name}=${value}",
+	}, ec)
+	if err != nil {
+		t.Fatalf("executeArgOperation: %v", err)
+	}
+	want := []string{"--label=foo=one", "--label=bar=two"}
+	if strings.Join(args, ",") != strings.Join(want, ",") {
+		t.Fatalf("args = %v, want %v", args, want)
+	}
+
+	// Literal sources differ deliberately per caller: a file op carries Value as
+	// the source value, while an arg op leaves it in the template.
+	litFile, _ := resolveSources(domain.FileOperation{Value: "v"}, ec)
+	if len(litFile) != 1 || litFile[0].value != "v" {
+		t.Fatalf("file literal source = %+v", litFile)
+	}
+	litArgs, err := executeArgOperation(domain.ArgOperation{Format: domain.ArgFormatRaw, Value: "plain-${MISSING_VAR:-x}"}, ec)
+	if err != nil || len(litArgs) != 1 || litArgs[0] != "plain-x" {
+		t.Fatalf("arg literal = %v, %v; want plain-x", litArgs, err)
+	}
 }

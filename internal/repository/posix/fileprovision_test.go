@@ -846,3 +846,30 @@ func TestFileEditor_ReadMissingReturnsEmpty(t *testing.T) {
 		t.Fatalf("ReadLines() = %v, %v; want nil, nil", lines, err)
 	}
 }
+
+// TestProvisionFile_MultiOperationBatch applies several operations in one rule
+// and pins their final on-disk result (they now share one in-memory doc).
+func TestProvisionFile_MultiOperationBatch(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "app.conf")
+	write(t, target, "keep=1\nold=2\nremove-me=3\nno-newline")
+
+	fp := domain.FileProvision{
+		Path: target,
+		Operations: []domain.FileOperation{
+			{Type: domain.FileOpSetProperty, Pattern: "^old=", Value: "old=updated"},
+			{Type: domain.FileOpRemove, Pattern: "^remove-me="},
+			{Type: domain.FileOpEnsure, Value: "ensured=yes"},
+			{Type: domain.FileOpEnsure, Value: "ensured=yes"}, // idempotent
+			{Type: domain.FileOpAppend, Value: "tail=1"},
+			{Type: domain.FileOpInsertBefore, Pattern: "^keep=", Value: "first=1"},
+		},
+	}
+	if err := provisionFile(fp); err != nil {
+		t.Fatalf("provisionFile: %v", err)
+	}
+	want := "first=1\nkeep=1\nno-newline\nold=updated\nensured=yes\ntail=1\n"
+	if got := read(t, target); got != want {
+		t.Fatalf("content = %q, want %q", got, want)
+	}
+}

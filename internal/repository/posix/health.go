@@ -28,12 +28,23 @@ func Check(ctx context.Context, probe domain.Probe) (bool, error) {
 	}
 
 	var lastErr error
+	var ticker *time.Ticker
+	var tickC <-chan time.Time
+	defer func() {
+		if ticker != nil {
+			ticker.Stop()
+		}
+	}()
 	for attempt := 1; attempt <= probe.MaxAttempts; attempt++ {
 		if attempt > 1 {
+			if ticker == nil {
+				ticker = time.NewTicker(probe.Interval)
+				tickC = ticker.C
+			}
 			select {
 			case <-ctx.Done():
 				return false, ctx.Err()
-			case <-time.After(probe.Interval):
+			case <-tickC:
 			}
 		}
 		ok, err := checkOnce(ctx, probe)
@@ -170,15 +181,10 @@ func checkHTTP(ctx context.Context, probe domain.Probe) (bool, error) {
 	return false, fmt.Errorf("unexpected status %d", resp.StatusCode)
 }
 
-// DiskFreePercent reports the free-space percentage of the filesystem holding
-// path.
-func (a *Adapter) DiskFreePercent(path string) (int, error) {
-	return diskFreePercent(path)
-}
-
-// DiskFreeMB reports free megabytes on the filesystem holding path.
-func (a *Adapter) DiskFreeMB(path string) (int, error) {
-	return diskFreeMB(path)
+// DiskFree reports the free-space percentage and free megabytes of the
+// filesystem holding path, from one statfs call.
+func (a *Adapter) DiskFree(path string) (percent, mb int, err error) {
+	return diskFree(path)
 }
 
 // ProcessRunning reports whether a process matching name is running.

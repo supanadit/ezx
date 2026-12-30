@@ -1,12 +1,14 @@
 package posix
 
 import (
+	"fmt"
 	"os"
 	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/supanadit/ezx/domain"
+	"github.com/supanadit/ezx/pkg/config"
 	"github.com/supanadit/ezx/pkg/env"
 )
 
@@ -18,6 +20,67 @@ type envSource struct {
 	captures []string
 	// name is the (transformed) capture group 1, used for ${name}.
 	name string
+	// lookup resolves ${VAR} references from the run's env snapshot. Nil falls
+	// back to the process environment.
+	lookup func(string) (string, bool)
+}
+
+// envContext is one environment snapshot shared by every operation in a
+// provisioning rule or argument build: the ordered entries (for pattern
+// enumeration) plus an O(1) lookup index.
+type envContext struct {
+	environ []string
+	index   env.Index
+}
+
+func newEnvContext(environ []string) envContext {
+	return envContext{environ: environ, index: env.NewIndex(environ)}
+}
+
+func (c envContext) lookup(name string) (string, bool) { return c.index.Lookup(name) }
+
+// resolveEnvSources turns an operation's env selectors into concrete value
+// sources. literalUseValue controls whether a literal fallback carries literal
+// as the source value (file ops) or leaves it empty for the caller's template
+// (arg ops, where Value is the template itself).
+func resolveEnvSources(ec envContext, fromEnv, fromEnvPattern, literal string, literalUseValue bool,
+	nt domain.NameTransform, ntFn func(string) string) ([]envSource, error) {
+	switch {
+	case fromEnvPattern != "":
+		re, err := regexp.Compile(fromEnvPattern)
+		if err != nil {
+			return nil, fmt.Errorf("invalid FromEnvPattern %q: %w", fromEnvPattern, err)
+		}
+		matches := env.EnumerateRE(re, ec.environ)
+		var sources []envSource
+		for _, m := range matches {
+			captured := m.Captures[1]
+			name := captured
+			if ntFn != nil {
+				name = ntFn(captured)
+			} else {
+				name = applyNameTransform(captured, nt)
+			}
+			sources = append(sources, envSource{
+				value:    m.Value,
+				captures: m.Captures[1:],
+				name:     name,
+				lookup:   ec.lookup,
+			})
+		}
+		return sources, nil
+	case fromEnv != "":
+		value, ok := ec.index.Lookup(fromEnv)
+		if !ok {
+			return nil, nil
+		}
+		return []envSource{{value: value, lookup: ec.lookup}}, nil
+	default:
+		if literalUseValue {
+			return []envSource{{value: literal, lookup: ec.lookup}}, nil
+		}
+		return []envSource{{lookup: ec.lookup}}, nil
+	}
 }
 
 var (
@@ -33,6 +96,9 @@ var (
 // POSIX shell semantics. When src is non-nil, the special references ${value}, ${name},
 // and ${N} resolve against the source instead (also supporting the :-default form).
 func expandEnvVars(s string, src *envSource) string {
+	if src != nil && src.lookup != nil {
+		return expandEnvVarsFrom(s, src, src.lookup)
+	}
 	return expandEnvVarsFrom(s, src, os.LookupEnv)
 }
 
@@ -124,20 +190,13 @@ func formatValue(value string, format domain.ValueFormat) string {
 	case domain.ValueFormatQuote:
 		return "'" + value + "'"
 	case domain.ValueFormatAuto:
-		if autoFormatUnquoted(value) {
-			return value
+		if config.AutoQuote(value, false) {
+			return "'" + value + "'"
 		}
-		return "'" + value + "'"
+		return value
 	default:
 		return value
 	}
-}
-
-// autoFormatUnquoted reports whether a value should stay unquoted under ValueFormatAuto.
-var autoFormatUnquotedPattern = regexp.MustCompile(`^(?:[0-9]+|[0-9]+(?:kB|MB|GB|TB|ms|s|min|h|d)|on|off|true|false)$`)
-
-func autoFormatUnquoted(value string) bool {
-	return autoFormatUnquotedPattern.MatchString(strings.TrimSpace(value))
 }
 
 // applyNameTransform applies the name transform to a captured name.
@@ -172,12 +231,12 @@ func snakeToCamel(name string) string {
 }
 
 // envConditionMet reports whether an env condition is satisfied.
-func envConditionMet(c domain.EnvCondition, environ []string) bool {
+func envConditionMet(c domain.EnvCondition, ix env.Index) bool {
 	if c.Name == "" {
 		return true
 	}
 	if c.Value == "" {
-		return env.IsSet(environ, c.Name)
+		return ix.IsSet(c.Name)
 	}
-	return env.HasValue(environ, c.Name, c.Value)
+	return ix.HasValue(c.Name, c.Value)
 }

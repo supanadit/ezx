@@ -8,12 +8,21 @@ import (
 	"time"
 )
 
-// cronField describes the parseable grammar of a single 5-field cron slot:
-// "*", "*/N", "N", "N-M", "N,M,K", and "N-M/S". Value ranges mirror the shell
-// scheduler conventions (weekday 0=Sunday).
+// cronField is one parsed 5-field cron slot, holding its allowed values as a
+// bitset so matching is a single lookup.
 type cronField struct {
 	min, max int
-	match    func(v int) bool
+	allowed  [64]bool
+}
+
+func (f cronField) matches(v int) bool {
+	return v >= f.min && v <= f.max && f.allowed[v]
+}
+
+func (f *cronField) addRange(lo, hi, step int) {
+	for v := lo; v <= hi; v += step {
+		f.allowed[v] = true
+	}
 }
 
 // Cron is a parsed 5-field cron expression: minute hour day-of-month month
@@ -53,72 +62,63 @@ func ParseCron(expr string) (*Cron, error) {
 	return &c, nil
 }
 
-// parseCronField parses a single field with the given value range.
+// parseCronField parses a single field with the given value range: the grammar
+// is "*", "*/N", "N", "N-M", "N,M,K", and "N-M/S".
 func parseCronField(f string, min, max int) (cronField, error) {
-	var parts []string
+	parts := []string{f}
 	if strings.Contains(f, ",") {
-		for _, p := range strings.Split(f, ",") {
+		parts = strings.Split(f, ",")
+		for _, p := range parts {
 			if p == "" {
 				return cronField{}, fmt.Errorf("empty list element in %q", f)
 			}
-			parts = append(parts, p)
 		}
-	} else {
-		parts = []string{f}
 	}
-
-	var matchers []func(int) bool
+	fd := cronField{min: min, max: max}
 	for _, p := range parts {
-		m, err := parseCronAtom(p, min, max)
-		if err != nil {
+		if err := addCronAtom(&fd, p, min, max); err != nil {
 			return cronField{}, err
 		}
-		matchers = append(matchers, m)
 	}
-	return cronField{min: min, max: max, match: func(v int) bool {
-		for _, m := range matchers {
-			if m(v) {
-				return true
-			}
-		}
-		return false
-	}}, nil
+	return fd, nil
 }
 
-// parseCronAtom parses a single comma-free atom: "*", "*/N", "N", "N-M",
-// "N-M/S".
-func parseCronAtom(atom string, min, max int) (func(int) bool, error) {
+// addCronAtom marks the values matched by one comma-free atom.
+func addCronAtom(fd *cronField, atom string, min, max int) error {
 	// bare "*" matches every value in the field's range.
 	if atom == "*" {
-		return func(int) bool { return true }, nil
+		fd.addRange(min, max, 1)
+		return nil
 	}
 	// step form: "N-M/S" or "*/S"
 	if stepIdx := strings.Index(atom, "/"); stepIdx >= 0 {
 		base := atom[:stepIdx]
 		step, err := strconv.Atoi(atom[stepIdx+1:])
 		if err != nil || step <= 0 {
-			return nil, fmt.Errorf("invalid step in %q", atom)
+			return fmt.Errorf("invalid step in %q", atom)
 		}
 		if base == "*" {
-			return func(v int) bool { return v%step == 0 }, nil
+			for v := min; v <= max; v++ {
+				if v%step == 0 {
+					fd.allowed[v] = true
+				}
+			}
+			return nil
 		}
 		lo, hi, err := parseRange(base, min, max)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		return func(v int) bool {
-			if v < lo || v > hi {
-				return false
-			}
-			return (v-lo)%step == 0
-		}, nil
+		fd.addRange(lo, hi, step)
+		return nil
 	}
 	// range form: "N-M" (including single value N)
 	lo, hi, err := parseRange(atom, min, max)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return func(v int) bool { return v >= lo && v <= hi }, nil
+	fd.addRange(lo, hi, 1)
+	return nil
 }
 
 // parseRange parses "N" (single) or "N-M" and validates bounds.
@@ -154,25 +154,37 @@ func parseRange(s string, min, max int) (int, int, error) {
 // applied in addition to the day-of-month check, matching standard cron and
 // the shell scheduler's behavior.
 func (c *Cron) Match(t time.Time) bool {
-	return c.minute.match(t.Minute()) &&
-		c.hour.match(t.Hour()) &&
-		c.dom.match(t.Day()) &&
-		c.month.match(int(t.Month())) &&
-		c.wday.match(int(t.Weekday()))
+	return c.minute.matches(t.Minute()) &&
+		c.hour.matches(t.Hour()) &&
+		c.dom.matches(t.Day()) &&
+		c.month.matches(int(t.Month())) &&
+		c.wday.matches(int(t.Weekday()))
 }
 
 // Next returns the next time strictly after t that matches, searching up to a
-// window of 5 years. It is used by the scheduler loop to sleep until the next
-// cron fire time instead of polling every second.
+// window of 5 years. It steps minute → hour → day → month, so the work is
+// bounded by the calendar fields rather than the minutes in the window.
 func (c *Cron) Next(t time.Time) time.Time {
-	window := 5 * 365 * 24 * time.Hour
-	limit := t.Add(window)
-	candidate := t.Truncate(time.Minute).Add(time.Minute)
-	for candidate.Before(limit) {
-		if c.Match(candidate) {
-			return candidate
+	limit := t.Add(5 * 365 * 24 * time.Hour)
+	cur := t.Truncate(time.Minute).Add(time.Minute)
+	for cur.Before(limit) {
+		if !c.month.matches(int(cur.Month())) {
+			cur = time.Date(cur.Year(), cur.Month()+1, 1, 0, 0, 0, 0, cur.Location())
+			continue
 		}
-		candidate = candidate.Add(time.Minute)
+		if !c.dom.matches(cur.Day()) || !c.wday.matches(int(cur.Weekday())) {
+			cur = time.Date(cur.Year(), cur.Month(), cur.Day()+1, 0, 0, 0, 0, cur.Location())
+			continue
+		}
+		if !c.hour.matches(cur.Hour()) {
+			cur = time.Date(cur.Year(), cur.Month(), cur.Day(), cur.Hour()+1, 0, 0, 0, cur.Location())
+			continue
+		}
+		if !c.minute.matches(cur.Minute()) {
+			cur = cur.Add(time.Minute)
+			continue
+		}
+		return cur
 	}
 	return t // unreachable for valid expressions within the window
 }

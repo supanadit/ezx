@@ -64,6 +64,23 @@ func requestsSupervision(n domain.ProcessNode) bool {
 		n.Oneshot
 }
 
+// prepareNode runs the provisioning and argument-building steps every launched
+// node shares, returning the updated node and the environment snapshot.
+func (s *Service) prepareNode(node domain.ProcessNode) (domain.ProcessNode, []string, error) {
+	if err := s.deps.Files.Provision(node.Files); err != nil {
+		s.log.Error("[%s] file provisioning failed: %v", node.Name, err)
+		return node, nil, err
+	}
+	env := os.Environ()
+	args, err := s.deps.Args.Build(node.Process, env)
+	if err != nil {
+		s.log.Error("[%s] argument build failed: %v", node.Name, err)
+		return node, nil, err
+	}
+	node.Process.Arguments = args
+	return node, env, nil
+}
+
 // runSingleNode drives a single node through its lifecycle: provision →
 // probe-gated start → readiness → supervise → graceful drain. It is the flat
 // DAG equivalent of the old recursive runNode minus the spawnChildren calls —
@@ -86,21 +103,11 @@ func (s *Service) runSingleNode(ctx context.Context, e *nodeEntry, co *coordinat
 		return s.runOneshot(ctx, e, co)
 	}
 
-	// Provision files before starting the spawn.
-	if err := s.deps.Files.Provision(node.Files); err != nil {
-		s.log.Error("[%s] file provisioning failed: %v", node.Name, err)
-		return err
-	}
-
-	// Build arguments from the process environment, then create the handle so
-	// the enriched arguments reach the spawned spawn.
-	env := os.Environ()
-	args, err := s.deps.Args.Build(node.Process, env)
+	// Provision files and build arguments before starting the spawn.
+	node, env, err := s.prepareNode(node)
 	if err != nil {
-		s.log.Error("[%s] argument build failed: %v", node.Name, err)
 		return err
 	}
-	node.Process.Arguments = args
 
 	// exec and Health are mutually exclusive: exec replaces PID 1 (ezx
 	// vanishes), health requires ezx to stay alive. A node is exec'd only when it
@@ -165,10 +172,7 @@ func (s *Service) runSingleNode(ctx context.Context, e *nodeEntry, co *coordinat
 	s.beginActive()
 	defer s.endActive()
 
-	lc := domain.LogConfig{Stdout: domain.LogDestStdout, Stderr: domain.LogDestStderr}
-	if node.Process.Log != nil {
-		lc = *node.Process.Log
-	}
+	lc := s.logConfig(node)
 
 	if err := proc.Start(ctx, env, lc); err != nil {
 		s.log.Error("[%s] start failed: %v", node.Name, err)

@@ -1,12 +1,6 @@
 package script
 
-// RouteService is the consumer-owned port for user-defined HTTP routes (R10).
-type RouteService interface {
-	Get(path string, handler any) error
-	Post(path string, handler any) error
-	Put(path string, handler any) error
-	Delete(path string, handler any) error
-}
+import "github.com/supanadit/ezx/route"
 
 // RouteModule exposes ezx.api: user-defined HTTP routes on the same server that
 // serves the built-in health endpoints. Scripts bind any path to a function
@@ -18,9 +12,9 @@ type RouteService interface {
 // Handlers run on HTTP goroutines. The bootstrap script blocks in chain.run
 // once routes are registered, so the runtime is not executing script code
 // concurrently.
-type RouteModule struct{ RouteService }
+type RouteModule struct{ *route.Service }
 
-// NewRouteModule returns a RouteModule backed by the given route port.
-func NewRouteModule(svc RouteService) *RouteModule {
-	return &RouteModule{RouteService: svc}
+// NewRouteModule returns a RouteModule backed by the given route service.
+func NewRouteModule(svc *route.Service) *RouteModule {
+	return &RouteModule{Service: svc}
 }

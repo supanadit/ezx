@@ -63,8 +63,8 @@ func readContent(path string) (string, error) {
 
 // opReplaceBlock replaces the block from Pattern (start) to BlockEnd with Value.
 // BlockEnd empty means single-line (start line replaced by Value).
-func opReplaceBlock(target string, op domain.FileOperation, src envSource) error {
-	content, err := readContent(target)
+func opReplaceBlock(doc *fileDoc, op domain.FileOperation, src envSource) error {
+	content, err := doc.contentString()
 	if err != nil {
 		return err
 	}
@@ -101,7 +101,8 @@ func opReplaceBlock(target string, op domain.FileOperation, src envSource) error
 	out.WriteString(content[:loc[0]])
 	out.WriteString(value)
 	out.WriteString(content[endIdx:])
-	return os.WriteFile(target, []byte(out.String()), 0o644)
+	doc.setContent(out.String())
+	return nil
 }
 
 // consumeTrailingNewline advances idx past a single trailing newline (CRLF-aware).
@@ -117,8 +118,8 @@ func consumeTrailingNewline(content string, idx int) int {
 
 // opSetBlock removes the block from Pattern to BlockEnd if it exists, then inserts Value
 // before Marker (or appends if Marker not found). Idempotent.
-func opSetBlock(target string, op domain.FileOperation, src envSource) error {
-	content, err := readContent(target)
+func opSetBlock(doc *fileDoc, op domain.FileOperation, src envSource) error {
+	content, err := doc.contentString()
 	if err != nil {
 		return err
 	}
@@ -156,7 +157,7 @@ func opSetBlock(target string, op domain.FileOperation, src envSource) error {
 
 	// Insert before Marker or append.
 	if op.Marker == "" {
-		return appendContent(target, value)
+		return doc.append(value)
 	}
 	markerPattern := interpolate(op.Marker, src)
 	markerRe, err := regexp.Compile(markerPattern)
@@ -171,9 +172,10 @@ func opSetBlock(target string, op domain.FileOperation, src envSource) error {
 			out.WriteString("\n")
 		}
 		out.WriteString(content[mLoc[0]:])
-		return os.WriteFile(target, []byte(out.String()), 0o644)
+		doc.setContent(out.String())
+		return nil
 	}
-	return appendContent(target, value)
+	return doc.append(value)
 }
 
 // fileEditor implements the callback editor port by delegating to the same operations
@@ -214,33 +216,60 @@ func (e *fileEditor) Replace(content string) error {
 }
 
 func (e *fileEditor) Append(content string) error {
-	return appendContent(e.target, content)
+	doc := &fileDoc{path: e.target}
+	if err := doc.append(content); err != nil {
+		return err
+	}
+	return doc.write()
+}
+
+// applyEditorOperation loads target, applies fn to its doc, and writes it back.
+func applyEditorOperation(target string, fn func(doc *fileDoc) error) error {
+	doc := &fileDoc{path: target}
+	if err := fn(doc); err != nil {
+		return err
+	}
+	return doc.write()
 }
 
 func (e *fileEditor) Remove(pattern string) error {
-	return opRemove(e.target, domain.FileOperation{Pattern: pattern}, envSource{})
+	return applyEditorOperation(e.target, func(d *fileDoc) error {
+		return opRemove(d, domain.FileOperation{Pattern: pattern}, envSource{})
+	})
 }
 
 func (e *fileEditor) Ensure(line string) error {
-	return opEnsure(e.target, domain.FileOperation{Value: line}, envSource{})
+	return applyEditorOperation(e.target, func(d *fileDoc) error {
+		return opEnsure(d, domain.FileOperation{Value: line}, envSource{})
+	})
 }
 
 func (e *fileEditor) Upsert(pattern, value string) error {
-	return opSetProperty(e.target, domain.FileOperation{Pattern: pattern, Value: value}, envSource{})
+	return applyEditorOperation(e.target, func(d *fileDoc) error {
+		return opSetProperty(d, domain.FileOperation{Pattern: pattern, Value: value}, envSource{})
+	})
 }
 
 func (e *fileEditor) InsertBefore(pattern, content string) error {
-	return opInsert(e.target, domain.FileOperation{Pattern: pattern, Value: content}, envSource{}, false)
+	return applyEditorOperation(e.target, func(d *fileDoc) error {
+		return opInsert(d, domain.FileOperation{Pattern: pattern, Value: content}, envSource{}, false)
+	})
 }
 
 func (e *fileEditor) InsertAfter(pattern, content string) error {
-	return opInsert(e.target, domain.FileOperation{Pattern: pattern, Value: content}, envSource{}, true)
+	return applyEditorOperation(e.target, func(d *fileDoc) error {
+		return opInsert(d, domain.FileOperation{Pattern: pattern, Value: content}, envSource{}, true)
+	})
 }
 
 func (e *fileEditor) ReplaceBlock(startPattern, endPattern, value string) error {
-	return opReplaceBlock(e.target, domain.FileOperation{Pattern: startPattern, BlockEnd: endPattern, Value: value}, envSource{})
+	return applyEditorOperation(e.target, func(d *fileDoc) error {
+		return opReplaceBlock(d, domain.FileOperation{Pattern: startPattern, BlockEnd: endPattern, Value: value}, envSource{})
+	})
 }
 
 func (e *fileEditor) SetBlock(startPattern, endPattern, marker, value string) error {
-	return opSetBlock(e.target, domain.FileOperation{Pattern: startPattern, BlockEnd: endPattern, Marker: marker, Value: value}, envSource{})
+	return applyEditorOperation(e.target, func(d *fileDoc) error {
+		return opSetBlock(d, domain.FileOperation{Pattern: startPattern, BlockEnd: endPattern, Marker: marker, Value: value}, envSource{})
+	})
 }

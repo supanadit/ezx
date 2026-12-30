@@ -176,7 +176,8 @@ type DownloadOptions struct {
 	Timeout time.Duration
 	// Mode is the permission bits applied to the destination file (0 = default 0o644).
 	Mode os.FileMode
-	// Overwrite replaces an existing destination; default true.
+	// Overwrite replaces an existing destination. The zero value does not
+	// overwrite; ezx.net.download sets it to true by default.
 	Overwrite bool
 	// VerifySha256, when non-empty, requires the downloaded content's SHA-256
 	// hex digest to match; a mismatch is an error and the file is removed.
@@ -189,6 +190,11 @@ type DownloadOptions struct {
 // Returns the number of bytes written and, when VerifySha256 is set, the
 // computed digest.
 func Download(ctx context.Context, url, dest string, opts DownloadOptions) (bytesWritten int64, sha256Hex string, err error) {
+	if !opts.Overwrite {
+		if _, err := os.Lstat(dest); err == nil {
+			return 0, "", nil
+		}
+	}
 	timeout := opts.Timeout
 	if timeout <= 0 {
 		timeout = 60 * time.Second
@@ -214,11 +220,6 @@ func Download(ctx context.Context, url, dest string, opts DownloadOptions) (byte
 
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return 0, "", err
-	}
-	if !opts.Overwrite {
-		if _, err := os.Lstat(dest); err == nil {
-			return 0, "", nil
-		}
 	}
 
 	perm := opts.Mode

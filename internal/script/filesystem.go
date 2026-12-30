@@ -10,104 +10,78 @@ import (
 	"github.com/supanadit/ezx/pkg/fsx"
 )
 
-// FilesystemService is the consumer-owned port for filesystem work (R10).
-type FilesystemService interface {
-	Stat(path string) (*fsx.FSInfo, error)
-	Exists(path string) bool
-	Mkdir(path string, perm os.FileMode) error
-	MkdirAll(path string, perm os.FileMode) error
-	Chmod(path string, perm os.FileMode) error
-	ChmodRecursive(path string, perm os.FileMode) error
-	Chown(path, owner string) error
-	ChownRecursive(path, owner string) error
-	ReadDir(path string) ([]string, error)
-	Glob(pattern string) ([]string, error)
-	Remove(path string) error
-	RemoveAll(path string) error
-	Symlink(target, newpath string) error
-	Realpath(path string) (string, error)
-	TempFile(dir, pattern string) (string, error)
-	TempDir(dir, pattern string) (string, error)
-	Umask(mask int) int
-	Rename(oldPath, newPath string) error
-	Which(cmd string) bool
-	Write(path, content string, perm os.FileMode, owner string) (string, error)
-	EnsureDir(path string, perm os.FileMode, owner string, recursive bool) error
-	Copy(src, dest string, opts fsx.CopyOptions) error
-	CopyTree(src, dest string, opts fsx.CopyOptions) error
-}
+// FSModule exposes ezx.fs over pkg/fsx. Only the JS-facing option shapes
+// (uint32 modes, variadic options) live here.
+type FSModule struct{}
 
-// FSModule exposes ezx.fs.
-type FSModule struct{ svc FilesystemService }
-
-// NewFSModule returns an FSModule backed by the given filesystem port.
-func NewFSModule(svc FilesystemService) *FSModule { return &FSModule{svc: svc} }
+// NewFSModule returns an FSModule.
+func NewFSModule() *FSModule { return &FSModule{} }
 
 // Stat returns info about the file or directory at path.
-func (m *FSModule) Stat(path string) (*fsx.FSInfo, error) { return m.svc.Stat(path) }
+func (m *FSModule) Stat(path string) (*fsx.FSInfo, error) { return fsx.Stat(path) }
 
 // Exists reports whether the path exists (file or directory).
-func (m *FSModule) Exists(path string) bool { return m.svc.Exists(path) }
+func (m *FSModule) Exists(path string) bool { return fsx.Exists(path) }
 
 // Mkdir creates a directory with the given permission bits (e.g. 0o700).
 func (m *FSModule) Mkdir(path string, perm uint32) error {
-	return m.svc.Mkdir(path, os.FileMode(perm))
+	return fsx.Mkdir(path, os.FileMode(perm))
 }
 
 // MkdirAll creates a directory and any missing parents with the given bits.
 func (m *FSModule) MkdirAll(path string, perm uint32) error {
-	return m.svc.MkdirAll(path, os.FileMode(perm))
+	return fsx.MkdirAll(path, os.FileMode(perm))
 }
 
 // Chmod changes the permission bits of a path (e.g. 0o700).
 func (m *FSModule) Chmod(path string, perm uint32) error {
-	return m.svc.Chmod(path, os.FileMode(perm))
+	return fsx.Chmod(path, os.FileMode(perm))
 }
 
 // ChmodRecursive recursively changes permission bits beneath path.
 func (m *FSModule) ChmodRecursive(path string, perm uint32) error {
-	return m.svc.ChmodRecursive(path, os.FileMode(perm))
+	return fsx.ChmodRecursive(path, os.FileMode(perm))
 }
 
 // Chown changes the ownership of a path from "user:group" or "user".
-func (m *FSModule) Chown(path, owner string) error { return m.svc.Chown(path, owner) }
+func (m *FSModule) Chown(path, owner string) error { return fsx.Chown(path, owner) }
 
 // ChownRecursive recursively changes ownership beneath path.
-func (m *FSModule) ChownRecursive(path, owner string) error { return m.svc.ChownRecursive(path, owner) }
+func (m *FSModule) ChownRecursive(path, owner string) error { return fsx.ChownRecursive(path, owner) }
 
 // ReadDir returns the sorted names of entries directly under path.
-func (m *FSModule) ReadDir(path string) ([]string, error) { return m.svc.ReadDir(path) }
+func (m *FSModule) ReadDir(path string) ([]string, error) { return fsx.ReadDir(path) }
 
 // Glob returns the names of paths matching pattern, sorted.
-func (m *FSModule) Glob(pattern string) ([]string, error) { return m.svc.Glob(pattern) }
+func (m *FSModule) Glob(pattern string) ([]string, error) { return fsx.Glob(pattern) }
 
 // Remove removes a single file or empty directory.
-func (m *FSModule) Remove(path string) error { return m.svc.Remove(path) }
+func (m *FSModule) Remove(path string) error { return fsx.Remove(path) }
 
 // RemoveAll removes path and everything beneath it.
-func (m *FSModule) RemoveAll(path string) error { return m.svc.RemoveAll(path) }
+func (m *FSModule) RemoveAll(path string) error { return fsx.RemoveAll(path) }
 
 // Symlink creates a symbolic link named newpath pointing to target.
-func (m *FSModule) Symlink(target, newpath string) error { return m.svc.Symlink(target, newpath) }
+func (m *FSModule) Symlink(target, newpath string) error { return fsx.Symlink(target, newpath) }
 
 // Realpath resolves symlinks and returns the canonical absolute path.
-func (m *FSModule) Realpath(path string) (string, error) { return m.svc.Realpath(path) }
+func (m *FSModule) Realpath(path string) (string, error) { return fsx.Realpath(path) }
 
 // TempFile creates a temporary file with the given pattern (dir optional).
 func (m *FSModule) TempFile(dir, pattern string) (string, error) {
-	return m.svc.TempFile(dir, pattern)
+	return fsx.TempFile(dir, pattern)
 }
 
 // TempDir creates a temporary directory with the given pattern (dir optional).
 func (m *FSModule) TempDir(dir, pattern string) (string, error) {
-	return m.svc.TempDir(dir, pattern)
+	return fsx.TempDir(dir, pattern)
 }
 
 // Umask sets the process umask and returns the previous umask.
-func (m *FSModule) Umask(mask int) int { return m.svc.Umask(mask) }
+func (m *FSModule) Umask(mask int) int { return fsx.Umask(mask) }
 
 // Rename renames (or moves) a path.
-func (m *FSModule) Rename(oldPath, newPath string) error { return m.svc.Rename(oldPath, newPath) }
+func (m *FSModule) Rename(oldPath, newPath string) error { return fsx.Rename(oldPath, newPath) }
 
 // writeOpts holds optional mode/owner for fs.write and fs.ensureDir.
 type writeOpts struct {
@@ -131,7 +105,7 @@ func (m *FSModule) Write(path, content string, opts ...writeOpts) (string, error
 			perm = os.FileMode(o.Mode)
 		}
 	}
-	return m.svc.Write(path, content, perm, o.Owner)
+	return fsx.WriteOwned(path, content, perm, o.Owner)
 }
 
 // EnsureDir creates a directory (with parents) at path, applies opts.Mode, and
@@ -149,7 +123,7 @@ func (m *FSModule) EnsureDir(path string, opts ...writeOpts) error {
 	if o.Recursive != nil {
 		recursive = *o.Recursive
 	}
-	return m.svc.EnsureDir(path, perm, o.Owner, recursive)
+	return fsx.EnsureDirOwned(path, perm, o.Owner, recursive)
 }
 
 // copyOpts holds options for fs.copy and fs.copyTree. Overwrite is a *bool so
@@ -182,7 +156,7 @@ func (m *FSModule) Copy(src, dest string, opts ...copyOpts) error {
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	return m.svc.Copy(src, dest, o.options())
+	return fsx.Copy(src, dest, o.options())
 }
 
 // CopyTree copies the directory src into dest recursively.
@@ -191,8 +165,8 @@ func (m *FSModule) CopyTree(src, dest string, opts ...copyOpts) error {
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	return m.svc.CopyTree(src, dest, o.options())
+	return fsx.CopyTree(src, dest, o.options())
 }
 
 // Which reports whether cmd resolves on PATH (command -v).
-func (m *FSModule) Which(cmd string) bool { return m.svc.Which(cmd) }
+func (m *FSModule) Which(cmd string) bool { return fsx.Which(cmd) }

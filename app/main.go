@@ -14,14 +14,10 @@ import (
 	"github.com/spf13/cobra"
 	"go.uber.org/fx"
 
-	"github.com/supanadit/ezx/archive"
 	"github.com/supanadit/ezx/chain"
-	"github.com/supanadit/ezx/config"
 	"github.com/supanadit/ezx/crypto"
 	"github.com/supanadit/ezx/domain"
-	"github.com/supanadit/ezx/editor"
 	"github.com/supanadit/ezx/env"
-	"github.com/supanadit/ezx/filesystem"
 	"github.com/supanadit/ezx/health"
 	"github.com/supanadit/ezx/internal/repository/posix"
 	jsengine "github.com/supanadit/ezx/internal/repository/sobek"
@@ -30,7 +26,6 @@ import (
 	"github.com/supanadit/ezx/internal/terminal"
 	"github.com/supanadit/ezx/internal/workers"
 	"github.com/supanadit/ezx/logger"
-	ezxnet "github.com/supanadit/ezx/net"
 	"github.com/supanadit/ezx/pkg/exit"
 	"github.com/supanadit/ezx/pkg/logging"
 	"github.com/supanadit/ezx/pkg/scriptengine"
@@ -82,7 +77,6 @@ func main() {
 			func() *echo.Echo { return echo.New() },
 			fx.Annotate(health.NewService, fx.As(new(workers.HealthService)), fx.As(new(rest.HealthService))),
 			provideProcessFactory,
-			provideScriptFactory,
 			provideRotatorFactory,
 			provideSupervisorDeps,
 			env.NewService,
@@ -209,14 +203,6 @@ func provideProcessFactory(reaper *posix.Reaper) workers.ProcessFactory {
 	}
 }
 
-// provideScriptFactory provides the same per-node process factory typed for
-// the script delivery, whose ProcessFactory is a distinct named type.
-func provideScriptFactory(reaper *posix.Reaper) func(domain.ProcessNode) script.ProcessHandle {
-	return func(node domain.ProcessNode) script.ProcessHandle {
-		return posix.NewProcessRepository(node, reaper)
-	}
-}
-
 // provideRotatorFactory provides the per-node app-owned log rotator used by the
 // supervisor for nodes that set logRotate.
 func provideRotatorFactory(log logging.Logger) workers.RotatorFactory {
@@ -244,7 +230,7 @@ func provideSupervisorDeps(a *posix.Adapter, c *chain.Service, r workers.Rotator
 func registerHostModules(
 	ctx context.Context,
 	log logging.Logger,
-	factory func(domain.ProcessNode) script.ProcessHandle,
+	factory workers.ProcessFactory,
 	sup *workers.Service,
 	chainSvc *chain.Service,
 	ready workers.HealthService,
@@ -259,15 +245,11 @@ func registerHostModules(
 			Env:          envSvc,
 			Crypto:       crypto.NewService(),
 			Route:        route.NewService(rest.NewEchoRouter(e), b.Invoker()),
-			Net:          ezxnet.NewService(ctx),
-			Archive:      archive.NewService(),
-			Filesystem:   filesystem.NewService(),
-			Config:       config.NewService(),
 			Log:          log,
 			Proc:         factory,
 			Execer:       adapter.Exec,
 			DropPrivs:    adapter.DropPrivileges,
-			Editors:      editor.NewService(adapter),
+			Editors:      adapter,
 			Probes:       adapter,
 			Chain:        sup,
 			ChainService: chainSvc,

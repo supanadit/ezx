@@ -158,13 +158,55 @@ type Match struct {
 	Captures []string
 }
 
-// Enumerate returns all environment variables whose name matches the regex
-// pattern. Capture groups are available in each Match.Captures.
-func Enumerate(environ []string, pattern string) ([]Match, error) {
-	re, err := regexp.Compile(pattern)
-	if err != nil {
-		return nil, err
+// Index is an O(1) lookup view over KEY=VALUE entries. The first occurrence of
+// a key wins, matching Lookup.
+type Index map[string]string
+
+// NewIndex builds an Index from KEY=VALUE entries.
+func NewIndex(environ []string) Index {
+	ix := make(Index, len(environ))
+	for _, kv := range environ {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		if _, exists := ix[k]; exists {
+			continue
+		}
+		ix[k] = v
 	}
+	return ix
+}
+
+// Lookup returns the value of name and whether it was present.
+func (ix Index) Lookup(name string) (string, bool) {
+	v, ok := ix[name]
+	return v, ok
+}
+
+// IsSet reports whether name is present and non-empty.
+func (ix Index) IsSet(name string) bool {
+	v, ok := ix[name]
+	return ok && v != ""
+}
+
+// HasValue reports whether name equals value.
+func (ix Index) HasValue(name, value string) bool {
+	v, ok := ix[name]
+	return ok && v == value
+}
+
+// Get returns the value of name, or def if unset or empty.
+func (ix Index) Get(name, def string) string {
+	if v, ok := ix[name]; ok && v != "" {
+		return v
+	}
+	return def
+}
+
+// EnumerateRE returns all environment variables whose name matches the compiled
+// pattern. Capture groups are available in each Match.Captures.
+func EnumerateRE(re *regexp.Regexp, environ []string) []Match {
 	var matches []Match
 	for _, kv := range environ {
 		name, value, ok := strings.Cut(kv, "=")
@@ -181,5 +223,15 @@ func Enumerate(environ []string, pattern string) ([]Match, error) {
 			Captures: sub,
 		})
 	}
-	return matches, nil
+	return matches
+}
+
+// Enumerate returns all environment variables whose name matches the regex
+// pattern. Capture groups are available in each Match.Captures.
+func Enumerate(environ []string, pattern string) ([]Match, error) {
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, err
+	}
+	return EnumerateRE(re, environ), nil
 }

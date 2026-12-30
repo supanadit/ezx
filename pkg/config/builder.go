@@ -160,7 +160,6 @@ func (b *Builder) Build() string {
 		return sb.String()
 	}
 	var sb strings.Builder
-	active := "__none__"
 	for _, e := range b.entries {
 		switch e.kind {
 		case kindComment:
@@ -169,13 +168,7 @@ func (b *Builder) Build() string {
 			sb.WriteString("\n")
 		case kindSectionHeader:
 			sb.WriteString("[" + e.text + "]\n")
-			active = e.section
 		case kindKeyval:
-			if e.section != active {
-				// A root-level key returned to the global scope after a section:
-				// close nothing (top-level INI keys are implicit global), just track.
-				active = e.section
-			}
 			sb.WriteString(e.key + b.opts.Separator + e.value + "\n")
 		}
 	}
@@ -222,20 +215,32 @@ func (b *Builder) format(key, value string) string {
 	case "quote":
 		return "'" + value + "'"
 	case "auto":
-		if autoFormatUnquoted(value) {
-			return value
+		if AutoQuote(value, true) {
+			return "'" + value + "'"
 		}
-		return "'" + value + "'"
+		return value
 	default:
 		return value
 	}
 }
 
-// autoFormatUnquoted reports whether a value stays bare under "auto".
+// autoFormatUnquotedPattern is the config-builder "auto" grammar: integers and
+// decimals with optional size/time units, and boolean words, stay bare.
 var autoFormatUnquotedPattern = regexp.MustCompile(`^(?:[0-9]+(?:\.[0-9]+)?(?:kB|MB|GB|TB|ms|s|min|h|d)?|on|off|true|false)$`)
 
-func autoFormatUnquoted(value string) bool {
-	return autoFormatUnquotedPattern.MatchString(strings.TrimSpace(value))
+// autoFormatUnquotedStrictPattern is the file-provisioning "auto" grammar: it
+// keeps decimal numbers quoted.
+var autoFormatUnquotedStrictPattern = regexp.MustCompile(`^(?:[0-9]+|[0-9]+(?:kB|MB|GB|TB|ms|s|min|h|d)|on|off|true|false)$`)
+
+// AutoQuote reports whether value must be single-quoted under the "auto" value
+// format. allowDecimals selects the config-builder rule; file provisioning
+// passes false to keep its historical strict rule.
+func AutoQuote(value string, allowDecimals bool) bool {
+	v := strings.TrimSpace(value)
+	if allowDecimals {
+		return !autoFormatUnquotedPattern.MatchString(v)
+	}
+	return !autoFormatUnquotedStrictPattern.MatchString(v)
 }
 
 // renderTable writes 2D rows as space-separated columns, aligned for legibility.

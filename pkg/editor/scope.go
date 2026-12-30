@@ -172,12 +172,39 @@ func (e *Editor) Repeat(key, value string) error {
 
 // AddAll appends one directive line per value for a repeatable key.
 func (e *Editor) AddAll(key string, values []string) error {
-	for _, v := range values {
-		if err := e.Add(key, v); err != nil {
-			return err
-		}
+	lines, err := e.readLines()
+	if err != nil {
+		return err
 	}
-	return nil
+	start, end, err := e.scopeBounds(lines)
+	if err != nil {
+		return err
+	}
+	changed := false
+	for _, v := range values {
+		line := e.render(key, v)
+		dup := false
+		for i := start; i < end; i++ {
+			if strings.TrimSpace(lines[i]) == strings.TrimSpace(line) {
+				dup = true
+				break
+			}
+		}
+		if dup {
+			continue
+		}
+		out := make([]string, 0, len(lines)+1)
+		out = append(out, lines[:end]...)
+		out = append(out, line)
+		out = append(out, lines[end:]...)
+		lines = out
+		end++
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	return e.writeLinesRaw(lines)
 }
 
 // Reset clears the body of the current scope, leaving the scope's own markers

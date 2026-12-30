@@ -1,3 +1,7 @@
+// Package posix adapts the local OS for the supervisor and the script
+// delivery layer: process spawn/reaping, privilege drop, probes, signal
+// forwarding, file provisioning and editing, argument building, and log
+// rotation of files an application writes itself.
 package posix
 
 import (

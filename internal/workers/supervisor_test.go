@@ -2231,3 +2231,87 @@ func TestNoLogRotateSessionWithoutConfig(t *testing.T) {
 	default:
 	}
 }
+
+func TestRestartPolicyDecisions(t *testing.T) {
+	s := NewService(nil, &fakeLogger{}, nil, testDeps())
+
+	cases := []struct {
+		name string
+		node domain.ProcessNode
+		code int
+		want bool
+	}{
+		{"no policy", domain.ProcessNode{}, 1, false},
+		{"always zero", domain.ProcessNode{Restart: &domain.RestartPolicy{Mode: domain.RestartAlways}}, 0, true},
+		{"on-failure zero", domain.ProcessNode{Restart: &domain.RestartPolicy{Mode: domain.RestartOnFailure}}, 0, false},
+		{"on-failure nonzero", domain.ProcessNode{Restart: &domain.RestartPolicy{Mode: domain.RestartOnFailure}}, 2, true},
+		{"never", domain.ProcessNode{Restart: &domain.RestartPolicy{Mode: domain.RestartNever}}, 1, false},
+	}
+	for _, c := range cases {
+		if got := s.restartPolicy(c.node).shouldRestart(c.code); got != c.want {
+			t.Errorf("%s: shouldRestart(%d) = %v, want %v", c.name, c.code, got, c.want)
+		}
+	}
+
+	p := s.restartPolicy(domain.ProcessNode{Restart: &domain.RestartPolicy{
+		Mode: domain.RestartNever, MaxRetries: 2, Backoff: 5 * time.Millisecond,
+	}})
+	if p.backoff != 5*time.Millisecond {
+		t.Fatalf("backoff = %v, want 5ms", p.backoff)
+	}
+	if p.retriesExhausted(0) || p.retriesExhausted(1) || !p.retriesExhausted(2) {
+		t.Fatal("retriesExhausted threshold mismatch for MaxRetries=2")
+	}
+	// A oneshot retries on any positive MaxRetries budget, regardless of Mode.
+	if !p.oneshotRetry(0) || !p.oneshotRetry(1) || p.oneshotRetry(2) {
+		t.Fatal("oneshotRetry mismatch for MaxRetries=2")
+	}
+
+	unlimited := s.restartPolicy(domain.ProcessNode{Restart: &domain.RestartPolicy{Mode: domain.RestartAlways}})
+	if unlimited.retriesExhausted(1000) {
+		t.Fatal("MaxRetries<=0 should never exhaust")
+	}
+	if s.restartPolicy(domain.ProcessNode{}).oneshotRetry(0) {
+		t.Fatal("a node without a Restart policy must not retry")
+	}
+}
+
+// orderPlatform records provisioning vs argument-building order.
+type orderPlatform struct {
+	fakePlatform
+	order *[]string
+}
+
+func (p orderPlatform) Provision([]domain.FileProvision) error {
+	*p.order = append(*p.order, "provision")
+	return nil
+}
+
+func (p orderPlatform) Build(domain.Process, []string) ([]string, error) {
+	*p.order = append(*p.order, "args")
+	return []string{"--built"}, nil
+}
+
+func TestPrepareNodeProvisionsBeforeArgs(t *testing.T) {
+	var order []string
+	op := orderPlatform{order: &order}
+	d := testDeps()
+	d.Files = op
+	d.Args = op
+	s := NewService(nil, &fakeLogger{}, nil, d)
+
+	node, _, err := s.prepareNode(domain.ProcessNode{
+		Name:    "app",
+		Files:   []domain.FileProvision{{Path: "/tmp/config"}},
+		Process: domain.Process{BinaryPath: "/bin/true", Arguments: []string{"--static"}},
+	})
+	if err != nil {
+		t.Fatalf("prepareNode: %v", err)
+	}
+	if got := strings.Join(order, ","); got != "provision,args" {
+		t.Fatalf("call order = %q, want provision,args", got)
+	}
+	if len(node.Process.Arguments) != 1 || node.Process.Arguments[0] != "--built" {
+		t.Fatalf("Arguments = %v, want [--built] (build output replaces raw args)", node.Process.Arguments)
+	}
+}

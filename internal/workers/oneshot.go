@@ -1,9 +1,6 @@
 package workers
 
-import (
-	"context"
-	"os"
-)
+import "context"
 
 // runOneshot drives a oneshot node: it provisions files, builds args, starts
 // the process, and waits for it to run to completion. On exit code 0 it signals
@@ -14,21 +11,11 @@ import (
 // waits for the oneshot to finish.
 func (s *Service) runOneshot(ctx context.Context, e *nodeEntry, co *coordinator) error {
 	node := e.node
-	// Provision files before starting the spawn.
-	if err := s.deps.Files.Provision(node.Files); err != nil {
-		s.log.Error("[%s] file provisioning failed: %v", node.Name, err)
-		return err
-	}
-
-	// Build arguments from the process environment, then create the handle so
-	// the enriched arguments reach the spawned spawn.
-	env := os.Environ()
-	args, err := s.deps.Args.Build(node.Process, env)
+	// Provision files and build arguments before starting the spawn.
+	node, env, err := s.prepareNode(node)
 	if err != nil {
-		s.log.Error("[%s] argument build failed: %v", node.Name, err)
 		return err
 	}
-	node.Process.Arguments = args
 
 	proc := s.proc(node)
 	s.beginActive()
@@ -66,6 +53,7 @@ func (s *Service) runOneshot(ctx context.Context, e *nodeEntry, co *coordinator)
 	}()
 
 	// Wait for completion, applying Restart.MaxRetries.
+	policy := s.restartPolicy(node)
 	retries := 0
 	for {
 		select {
@@ -90,17 +78,15 @@ func (s *Service) runOneshot(ctx context.Context, e *nodeEntry, co *coordinator)
 				return nil
 			}
 			// Failure: retry if allowed.
-			if node.Restart != nil && node.Restart.MaxRetries > 0 && retries < node.Restart.MaxRetries {
+			if policy.oneshotRetry(retries) {
 				retries++
-				backoff := s.backoff(node)
+				backoff := policy.backoff
 				s.log.Info("[%s] oneshot failed, retrying in %v", node.Name, backoff)
-				select {
-				case <-ctx.Done():
-					return ctx.Err()
-				case <-s.sleep(backoff):
+				if err := s.waitBackoff(ctx, backoff); err != nil {
+					return err
 				}
-				proc = s.proc(node)
-				if err := proc.Start(ctx, env, lc); err != nil {
+				proc, err = s.freshProcess(ctx, node, env, lc)
+				if err != nil {
 					return err
 				}
 				continue

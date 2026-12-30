@@ -1,4 +1,4 @@
-package filesystem
+package fsx
 
 import (
 	"os"
@@ -6,14 +6,13 @@ import (
 	"testing"
 )
 
-func TestFSWriteCreatesFileWithMode(t *testing.T) {
+func TestWriteOwnedCreatesFileWithMode(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "nested", "file.txt")
-	m := NewService()
 
-	got, err := m.Write(path, "content", 0o600, "")
+	got, err := WriteOwned(path, "content", 0o600, "")
 	if err != nil {
-		t.Fatalf("Write: %v", err)
+		t.Fatalf("WriteOwned: %v", err)
 	}
 	data, err := os.ReadFile(got)
 	if err != nil {
@@ -31,32 +30,30 @@ func TestFSWriteCreatesFileWithMode(t *testing.T) {
 	}
 }
 
-func TestFSEnsureDir(t *testing.T) {
+func TestEnsureDirOwned(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "a", "b", "c")
-	m := NewService()
 
-	if err := m.EnsureDir(path, 0o700, "", true); err != nil {
-		t.Fatalf("EnsureDir: %v", err)
+	if err := EnsureDirOwned(path, 0o700, "", true); err != nil {
+		t.Fatalf("EnsureDirOwned: %v", err)
 	}
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatalf("Stat: %v", err)
 	}
 	if !info.IsDir() {
-		t.Fatal("EnsureDir did not create a directory")
+		t.Fatal("EnsureDirOwned did not create a directory")
 	}
 	if info.Mode().Perm() != 0o700 {
 		t.Fatalf("mode = %v, want 0700", info.Mode().Perm())
 	}
 }
 
-func TestFSWhich(t *testing.T) {
-	m := NewService()
-	if !m.Which("sh") {
+func TestWhich(t *testing.T) {
+	if !Which("sh") {
 		t.Fatal("Which(sh) = false, want true")
 	}
-	if m.Which("ezx-definitely-not-a-real-binary-xyz") {
+	if Which("ezx-definitely-not-a-real-binary-xyz") {
 		t.Fatal("Which(bogus) = true, want false")
 	}
 }

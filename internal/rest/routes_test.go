@@ -54,3 +54,16 @@ func TestEchoRouter(t *testing.T) {
 		t.Fatalf("empty route = (%d, %q), want (200, \"\")", rec.Code, rec.Body.String())
 	}
 }
+
+func TestEchoRouterSeesPreexistingRoutes(t *testing.T) {
+	e := echo.New()
+	e.GET("/livez", func(c echo.Context) error { return c.NoContent(http.StatusOK) })
+	r := NewEchoRouter(e)
+	if !r.HasRoute(http.MethodGet, "/livez") {
+		t.Fatal("router should see routes registered before it was constructed")
+	}
+	r.Add(http.MethodGet, "/dup", func() (any, error) { return nil, nil })
+	if !r.HasRoute(http.MethodGet, "/dup") {
+		t.Fatal("router should see routes added through it")
+	}
+}

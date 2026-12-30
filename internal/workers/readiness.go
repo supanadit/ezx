@@ -143,11 +143,13 @@ func (s *Service) pollReadiness(ctx context.Context, probe *domain.Probe, user, 
 	if interval <= 0 {
 		interval = time.Second
 	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(interval):
+		case <-ticker.C:
 		}
 		ready, err := s.deps.Probes.Check(ctx, p)
 		if err != nil {

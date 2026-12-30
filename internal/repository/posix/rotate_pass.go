@@ -29,7 +29,7 @@ type crossedFile struct {
 // matches expands the include patterns, drops excluded paths, dedupes by
 // resolved path, and skips non-regular files. Declaration order determines
 // which entry's overrides apply when several patterns match one file.
-func (r *Rotator) matches(cfg domain.LogRotateConfig) []matchedFile {
+func (r *Rotator) matches(cfg domain.LogRotateConfig, exclude pathMatcher) []matchedFile {
 	entries := includeEntries(cfg)
 	seen := map[string]bool{}
 	var out []matchedFile
@@ -44,7 +44,7 @@ func (r *Rotator) matches(cfg domain.LogRotateConfig) []matchedFile {
 			if err != nil || !fi.Mode().IsRegular() {
 				continue
 			}
-			if excluded(cfg.Exclude, p) {
+			if exclude.match(p) {
 				continue
 			}
 			key := resolveKey(p)
@@ -89,41 +89,88 @@ func resolveKey(path string) string {
 	return abs
 }
 
-// excluded reports whether path matches any exclude pattern. A pattern without a
-// path separator is matched against the base name; a pattern with one is matched
-// against the full path. Both are tried.
-func excluded(patterns []string, path string) bool {
+// compiledPattern is one path pattern interpreted once: separator-free patterns
+// match basenames, every pattern matches the path, and the absolute form is
+// resolved up front so matching never calls filepath.Abs on the pattern again.
+type compiledPattern struct {
+	base string
+	raw  string
+	abs  string
+}
+
+func compilePattern(pattern string) compiledPattern {
+	c := compiledPattern{raw: pattern}
+	if !strings.ContainsRune(pattern, os.PathSeparator) {
+		c.base = pattern
+	}
+	if abs, err := filepath.Abs(pattern); err == nil {
+		c.abs = abs
+	}
+	return c
+}
+
+// pathMatcher matches paths against a compiled pattern set.
+type pathMatcher struct {
+	pats []compiledPattern
+}
+
+func compileMatchers(patterns []string) pathMatcher {
+	m := pathMatcher{pats: make([]compiledPattern, 0, len(patterns))}
 	for _, p := range patterns {
-		if pathMatch(p, path) {
+		if p != "" {
+			m.pats = append(m.pats, compilePattern(p))
+		}
+	}
+	return m
+}
+
+// match applies filepath.Match as the include/exclude lists are interpreted:
+// separator-free patterns match basenames, and absolute forms are compared too
+// so relative patterns match fsnotify's absolute paths. The path's absolute
+// form is computed at most once per call.
+func (m pathMatcher) match(path string) bool {
+	if len(m.pats) == 0 {
+		return false
+	}
+	var base, abs string
+	var absErr error
+	baseDone, absDone := false, false
+	for _, p := range m.pats {
+		if p.base != "" {
+			if !baseDone {
+				base = filepath.Base(path)
+				baseDone = true
+			}
+			if ok, _ := filepath.Match(p.base, base); ok {
+				return true
+			}
+		}
+		if ok, _ := filepath.Match(p.raw, path); ok {
 			return true
+		}
+		if p.abs != "" {
+			if !absDone {
+				abs, absErr = filepath.Abs(path)
+				absDone = true
+			}
+			if absErr == nil {
+				if ok, _ := filepath.Match(p.abs, abs); ok {
+					return true
+				}
+			}
 		}
 	}
 	return false
 }
 
-// pathMatch applies filepath.Match as the include list is interpreted:
-// separator-free patterns match basenames, others the path; absolute forms are
-// compared too so relative patterns match fsnotify's absolute paths.
-func pathMatch(pattern, path string) bool {
-	if pattern == "" {
+// relevant reports whether a changed path is one of the configured log files
+// (or a candidate for one), so unrelated activity in a watched directory does
+// not trigger a pass.
+func relevant(include, exclude pathMatcher, name string) bool {
+	if exclude.match(name) {
 		return false
 	}
-	if !strings.ContainsRune(pattern, os.PathSeparator) {
-		if ok, _ := filepath.Match(pattern, filepath.Base(path)); ok {
-			return true
-		}
-	}
-	if ok, _ := filepath.Match(pattern, path); ok {
-		return true
-	}
-	absPattern, perr := filepath.Abs(pattern)
-	absPath, aerr := filepath.Abs(path)
-	if perr == nil && aerr == nil {
-		if ok, _ := filepath.Match(absPattern, absPath); ok {
-			return true
-		}
-	}
-	return false
+	return include.match(name)
 }
 
 // effectiveMaxBytes resolves the rotation threshold for a matched file.
@@ -182,6 +229,11 @@ func targetAvailable(target logrotate.Target) bool {
 // then compress and prune — so compression never archives bytes the app writes
 // before it reopens.
 func (r *Rotator) rotatePass(cfg domain.LogRotateConfig, target logrotate.Target) {
+	r.rotatePassWith(cfg, target, compileMatchers(cfg.Exclude))
+}
+
+// rotatePassWith is rotatePass with a precompiled exclude matcher.
+func (r *Rotator) rotatePassWith(cfg domain.LogRotateConfig, target logrotate.Target, exclude pathMatcher) {
 	reopen := reopenModeOrDefault(cfg)
 	if reopen == domain.ReopenSignal && !targetAvailable(target) {
 		if onMissingPidOrDefault(cfg) == domain.OnMissingPidFail {
@@ -193,7 +245,7 @@ func (r *Rotator) rotatePass(cfg domain.LogRotateConfig, target logrotate.Target
 	}
 
 	var crossed []crossedFile
-	for _, m := range r.matches(cfg) {
+	for _, m := range r.matches(cfg, exclude) {
 		st, err := os.Lstat(m.path)
 		if err != nil || !st.Mode().IsRegular() {
 			continue
@@ -290,4 +342,31 @@ func (r *Rotator) compress(path string) {
 		return
 	}
 	r.log.Info("logRotate: compressed %q", gz)
+}
+
+// reopenModeOrDefault returns the configured reopen mode, defaulting to signal.
+func reopenModeOrDefault(cfg domain.LogRotateConfig) domain.ReopenMode {
+	if cfg.Reopen == "" {
+		return domain.ReopenSignal
+	}
+	return cfg.Reopen
+}
+
+// onMissingPidOrDefault returns the configured policy, defaulting to skip.
+func onMissingPidOrDefault(cfg domain.LogRotateConfig) domain.OnMissingPidMode {
+	if cfg.OnMissingPid == "" {
+		return domain.OnMissingPidSkip
+	}
+	return cfg.OnMissingPid
+}
+
+// includePatterns returns the effective include list derived from the single
+// include normalizer (includeEntries).
+func includePatterns(cfg domain.LogRotateConfig) []string {
+	entries := includeEntries(cfg)
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.Include)
+	}
+	return out
 }

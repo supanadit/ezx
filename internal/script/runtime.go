@@ -3,33 +3,27 @@ package script
 import (
 	"context"
 
+	"github.com/supanadit/ezx/crypto"
 	"github.com/supanadit/ezx/domain"
+	"github.com/supanadit/ezx/env"
 	"github.com/supanadit/ezx/pkg/logging"
 	"github.com/supanadit/ezx/pkg/scriptengine"
+	"github.com/supanadit/ezx/route"
 )
 
 // Deps bundles the services the aggregate ezx host module exposes to scripts.
-// All fields are language-neutral Ports declared by this package (or by the
-// owning modules); no scripting-engine type appears here, so the same
-// delivery code serves any engine implementing scriptengine.Engine.
+// Stateless capabilities (fs, archive, config, yaml, net) need no dependency;
+// the fields here are the stateful owners and the callback/process seams.
 type Deps struct {
 	// Ctx is the app-level cancellation context for the running script; it
 	// interrupts spawned processes and running chains on SIGTERM.
 	Ctx context.Context
 	// Env is the environment-variable service exposed as ezx.env.
-	Env EnvService
+	Env *env.Service
 	// Crypto hashes/encodes for ezx.crypto.
-	Crypto CryptoService
+	Crypto *crypto.Service
 	// Route registers user-defined HTTP routes for ezx.api.
-	Route RouteService
-	// Net performs outbound HTTP work for ezx.net.
-	Net NetService
-	// Archive creates and extracts archives for ezx.archive.
-	Archive ArchiveService
-	// Filesystem performs filesystem work for ezx.fs.
-	Filesystem FilesystemService
-	// Config builds config text and YAML for ezx.config and ezx.yaml.
-	Config ConfigService
+	Route *route.Service
 	// Log is the structured logger exposed as ezx.log.
 	Log logging.Logger
 	// Proc spawns per-node process handles for ezx.process.
@@ -39,7 +33,7 @@ type Deps struct {
 	// DropPrivs drops ezx's own privileges for ezx.process.dropPrivileges.
 	DropPrivs func(user, group string) error
 	// Editors opens file editors for ezx.editor.
-	Editors EditorService
+	Editors Opener
 	// Probes runs readiness/health checks for ezx.probe.
 	Probes ProbeChecker
 	// Chain runs declarative process trees for ezx.chain (may be nil).
@@ -92,15 +86,15 @@ func NewEzxModule(d Deps) *EzxModule {
 		Process:   NewProcessModule(processModuleDeps{ctx: d.Ctx, factory: d.Proc, exec: d.Execer, dropPrivs: d.DropPrivs, inv: d.Callbacks, gate: d.Gate}),
 		Log:       NewLogModule(d.Log),
 		Chain:     NewChainModule(d.Ctx, d.Chain, d.Gate, d.ChainService),
-		FS:        NewFSModule(d.Filesystem),
-		Net:       NewNetModule(d.Net),
-		Archive:   NewArchiveModule(d.Archive),
+		FS:        NewFSModule(),
+		Net:       NewNetModule(d.Ctx),
+		Archive:   NewArchiveModule(),
 		Health:    NewHealthModule(d.Ready),
 		Probe:     NewProbeModule(d.Ctx, d.Probes),
 		Scheduler: NewSchedulerModule(d.Sched, d.Callbacks),
 
-		YAML:   NewYamlModule(d.Config),
-		Config: NewConfigModule(d.Config),
+		YAML:   NewYamlModule(),
+		Config: NewConfigModule(),
 		Shell:  NewShellModule(),
 	}
 }

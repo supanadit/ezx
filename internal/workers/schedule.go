@@ -191,14 +191,15 @@ func (s *Service) runTick(d tickDeps) error {
 		return nil
 	}
 
-	proc := s.proc(node)
-	if err := proc.Start(ctx, env, lc); err != nil {
+	proc, err := s.freshProcess(ctx, node, env, lc)
+	if err != nil {
 		s.log.Error("[%s] tick start failed: %v", node.Name, err)
 		return err
 	}
 	s.log.Info("[%s] tick starting (pid=%d)", node.Name, proc.PID())
 
 	// Run the tick to completion, applying per-tick restart.
+	policy := s.restartPolicy(node)
 	retries := 0
 	for {
 		select {
@@ -208,24 +209,21 @@ func (s *Service) runTick(d tickDeps) error {
 		case <-proc.Done():
 			code, werr := proc.Wait()
 			s.log.Info("[%s] tick finished (code=%d)", node.Name, code)
-			shouldRestart := s.shouldRestart(node, code)
-			if !shouldRestart {
+			if !policy.shouldRestart(code) {
 				return werr
 			}
-			if node.Restart != nil && node.Restart.MaxRetries > 0 && retries >= node.Restart.MaxRetries {
+			if policy.retriesExhausted(retries) {
 				s.log.Warn("[%s] tick restart retries exhausted", node.Name)
 				return werr
 			}
 			retries++
-			backoff := s.backoff(node)
+			backoff := policy.backoff
 			s.log.Info("[%s] restarting tick in %v", node.Name, backoff)
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-s.sleep(backoff):
+			if err := s.waitBackoff(ctx, backoff); err != nil {
+				return err
 			}
-			proc = s.proc(node)
-			if err := proc.Start(ctx, env, lc); err != nil {
+			proc, err = s.freshProcess(ctx, node, env, lc)
+			if err != nil {
 				return err
 			}
 		}

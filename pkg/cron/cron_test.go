@@ -94,3 +94,60 @@ func TestCronNext(t *testing.T) {
 		t.Errorf("Next = %v, want %v", next, want)
 	}
 }
+
+// bruteNext is the original minute-by-minute scan, kept as the reference for
+// the field-stepping Next.
+func bruteNext(c *Cron, t time.Time, window time.Duration) time.Time {
+	limit := t.Add(window)
+	cand := t.Truncate(time.Minute).Add(time.Minute)
+	for cand.Before(limit) {
+		if c.Match(cand) {
+			return cand
+		}
+		cand = cand.Add(time.Minute)
+	}
+	return t
+}
+
+func TestCronNextMatchesBruteForceScan(t *testing.T) {
+	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	exprs := []string{
+		"0 2 * * *",
+		"*/15 * * * *",
+		"20 2,8,14,20 * * *",
+		"1-10/2 * * * *",
+		"0 0 1 6 *",
+		"0 0 * * 1",
+		"30 23 31 12 *",
+		"0 12 * * 0",
+	}
+	for _, expr := range exprs {
+		c, err := ParseCron(expr)
+		if err != nil {
+			t.Fatalf("ParseCron(%q): %v", expr, err)
+		}
+		cur := start
+		for i := 0; i < 5; i++ {
+			want := bruteNext(c, cur, 400*24*time.Hour)
+			got := c.Next(cur)
+			if !got.Equal(want) {
+				t.Fatalf("%s iteration %d: Next = %v, scan = %v", expr, i, got, want)
+			}
+			if !got.After(cur) {
+				t.Fatalf("%s iteration %d: Next %v not after %v", expr, i, got, cur)
+			}
+			cur = got
+		}
+	}
+}
+
+func TestCronNextImpossibleReturnsStart(t *testing.T) {
+	c, err := ParseCron("0 0 31 2 *")
+	if err != nil {
+		t.Fatalf("ParseCron: %v", err)
+	}
+	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	if got := c.Next(start); !got.Equal(start) {
+		t.Fatalf("Next(impossible) = %v, want start %v", got, start)
+	}
+}

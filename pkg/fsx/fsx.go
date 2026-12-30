@@ -91,13 +91,18 @@ func Chown(path, owner string) error {
 }
 
 // ChownRecursive recursively changes the ownership of path (and everything
-// beneath it) from an "user:group" or "user" specification.
+// beneath it) from an "user:group" or "user" specification. The spec is
+// resolved once for the whole tree.
 func ChownRecursive(root, owner string) error {
+	o, err := ResolveOwner(owner)
+	if err != nil {
+		return err
+	}
 	return filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
-		return chown(path, owner)
+		return o.Apply(path)
 	})
 }
 
@@ -193,6 +198,42 @@ func WriteFile(path string, data []byte, perm os.FileMode) (string, error) {
 	}
 	cleanup = false
 	return path, nil
+}
+
+// WriteOwned writes content atomically to path (creating missing parents),
+// applies perm, and chowns to owner when given. It returns the written path.
+func WriteOwned(path, content string, perm os.FileMode, owner string) (string, error) {
+	p, err := WriteFile(path, []byte(content), perm)
+	if err != nil {
+		return "", err
+	}
+	if err := Chmod(p, perm); err != nil {
+		return "", err
+	}
+	if owner != "" {
+		if err := Chown(p, owner); err != nil {
+			return "", err
+		}
+	}
+	return p, nil
+}
+
+// EnsureDirOwned creates a directory with parents, applies perm, and optionally
+// chowns it (recursively when recursive is true).
+func EnsureDirOwned(path string, perm os.FileMode, owner string, recursive bool) error {
+	if err := MkdirAll(path, perm); err != nil {
+		return err
+	}
+	if err := Chmod(path, perm); err != nil {
+		return err
+	}
+	if owner == "" {
+		return nil
+	}
+	if recursive {
+		return ChownRecursive(path, owner)
+	}
+	return Chown(path, owner)
 }
 
 // Which returns true if cmd resolves via exec.LookPath (command -v).

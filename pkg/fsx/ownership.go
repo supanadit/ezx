@@ -12,21 +12,42 @@ import (
 // applying it. Stdlib only, no domain types, so it is a shared helper any
 // driven adapter may use.
 
-// chown changes file ownership from "user:group" or "user".
-func chown(path, owner string) error {
+// Owner is a resolved user/group pair, ready to apply without re-reading the
+// account tables per path.
+type Owner struct {
+	UID int
+	GID int
+}
+
+// ResolveOwner resolves an "user:group" or "user" specification once.
+func ResolveOwner(owner string) (Owner, error) {
 	user, group, _ := strings.Cut(owner, ":")
 	uid, err := lookupUID(user)
 	if err != nil {
-		return err
+		return Owner{}, err
 	}
 	gid := -1
 	if group != "" {
 		gid, err = lookupGID(group)
 		if err != nil {
-			return err
+			return Owner{}, err
 		}
 	}
-	return os.Chown(path, uid, gid)
+	return Owner{UID: uid, GID: gid}, nil
+}
+
+// Apply changes the ownership of path to the resolved ids.
+func (o Owner) Apply(path string) error {
+	return os.Chown(path, o.UID, o.GID)
+}
+
+// chown changes file ownership from "user:group" or "user".
+func chown(path, owner string) error {
+	o, err := ResolveOwner(owner)
+	if err != nil {
+		return err
+	}
+	return o.Apply(path)
 }
 
 // lookupUID resolves a user name (or numeric UID) to a UID by parsing /etc/passwd.

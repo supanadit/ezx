@@ -1,9 +1,3 @@
-// Package posix is the adapter that rotates log files the supervised
-// process writes itself. It watches the configured log directories with
-// fsnotify and rotates a file when a write pushes it past its threshold, then
-// renames it and sends the configured reopen signal to the process. It
-// implements the rotator Port; the supervisor starts one session per
-// node for the node's supervised lifetime.
 package posix
 
 import (
@@ -45,9 +39,13 @@ func (r *Rotator) Run(ctx context.Context, cfg domain.LogRotateConfig, target lo
 	if target == nil {
 		return nil
 	}
-	if len(includePatterns(cfg)) == 0 {
+	patterns := includePatterns(cfg)
+	if len(patterns) == 0 {
 		return nil
 	}
+	include := compileMatchers(patterns)
+	exclude := compileMatchers(cfg.Exclude)
+	dirs := watchDirs(cfg)
 
 	w, err := fsnotify.NewWatcher()
 	if err != nil {
@@ -63,7 +61,7 @@ func (r *Rotator) Run(ctx context.Context, cfg domain.LogRotateConfig, target lo
 	// watch set changed.
 	syncWatches := func() bool {
 		desired := map[string]bool{}
-		for _, dir := range watchDirs(cfg) {
+		for _, dir := range dirs {
 			if d := nearestExisting(dir); d != "" {
 				desired[d] = true
 			}
@@ -95,7 +93,7 @@ func (r *Rotator) Run(ctx context.Context, cfg domain.LogRotateConfig, target lo
 	syncWatches()
 
 	// Handle anything already past the threshold before entering the loop.
-	r.rotatePass(cfg, target)
+	r.rotatePassWith(cfg, target, exclude)
 
 	var timer *time.Timer
 	var timerC <-chan time.Time
@@ -116,7 +114,7 @@ func (r *Rotator) Run(ctx context.Context, cfg domain.LogRotateConfig, target lo
 		pollC = ticker.C
 	}
 
-	r.log.Info("logRotate: watching %d pattern(s) in %d dir(s)", len(includePatterns(cfg)), len(watchDirs(cfg)))
+	r.log.Info("logRotate: watching %d pattern(s) in %d dir(s)", len(patterns), len(dirs))
 
 	for {
 		select {
@@ -132,7 +130,7 @@ func (r *Rotator) Run(ctx context.Context, cfg domain.LogRotateConfig, target lo
 			if syncWatches() {
 				arm()
 			}
-			if r.relevant(cfg, ev.Name) {
+			if relevant(include, exclude, ev.Name) {
 				arm()
 			}
 		case werr, ok := <-w.Errors:
@@ -142,7 +140,7 @@ func (r *Rotator) Run(ctx context.Context, cfg domain.LogRotateConfig, target lo
 			if errors.Is(werr, fsnotify.ErrEventOverflow) {
 				// The kernel dropped events: rotate now and re-add every watch.
 				r.log.Warn("logRotate: watch event overflow; forcing a pass")
-				r.rotatePass(cfg, target)
+				r.rotatePassWith(cfg, target, exclude)
 				for d := range watched {
 					_ = w.Remove(d)
 					delete(watched, d)
@@ -154,10 +152,10 @@ func (r *Rotator) Run(ctx context.Context, cfg domain.LogRotateConfig, target lo
 		case <-timerC:
 			timer = nil
 			timerC = nil
-			r.rotatePass(cfg, target)
+			r.rotatePassWith(cfg, target, exclude)
 			syncWatches()
 		case <-pollC:
-			r.rotatePass(cfg, target)
+			r.rotatePassWith(cfg, target, exclude)
 			syncWatches()
 		}
 	}
@@ -176,21 +174,6 @@ func nearestExisting(dir string) string {
 		}
 		dir = parent
 	}
-}
-
-// relevant reports whether a changed path is one of the configured log files
-// (or a candidate for one), so unrelated activity in a watched directory does
-// not trigger a pass.
-func (r *Rotator) relevant(cfg domain.LogRotateConfig, name string) bool {
-	if excluded(cfg.Exclude, name) {
-		return false
-	}
-	for _, inc := range includePatterns(cfg) {
-		if pathMatch(inc, name) {
-			return true
-		}
-	}
-	return false
 }
 
 // watchDirs returns the unique absolute directories that contain the include

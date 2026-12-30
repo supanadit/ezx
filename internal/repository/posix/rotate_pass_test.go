@@ -414,3 +414,36 @@ func TestRunWatchesAndRotates(t *testing.T) {
 		t.Fatalf("expected a reopen signal after rotation")
 	}
 }
+
+// TestPathMatcherSemantics pins the include/exclude interpretation: basename
+// for separator-free patterns, literal path match, and the absolute fallback
+// resolved from the working directory.
+func TestPathMatcherSemantics(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+
+	full := filepath.Join(dir, "sub", "app.log")
+	if !compileMatchers([]string{"*.log"}).match(full) {
+		t.Fatal("basename pattern should match an absolute path")
+	}
+	if !compileMatchers([]string{"sub/*.log"}).match(full) {
+		t.Fatal("relative pattern should match via its absolute form")
+	}
+	if compileMatchers([]string{"*.err"}).match(full) {
+		t.Fatal("unrelated pattern matched")
+	}
+	if compileMatchers(nil).match(full) {
+		t.Fatal("empty matcher matched")
+	}
+	include := compileMatchers([]string{"*.log"})
+	exclude := compileMatchers([]string{"*.gz"})
+	if !relevant(include, exclude, full) {
+		t.Fatal("relevant should accept a matched, non-excluded path")
+	}
+	if relevant(include, compileMatchers([]string{"app.*"}), full) {
+		t.Fatal("relevant should reject an excluded path")
+	}
+	if relevant(include, exclude, filepath.Join(dir, "sub", "app.log.1")) {
+		t.Fatal("relevant should reject a non-matching path")
+	}
+}

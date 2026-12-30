@@ -1,21 +1,12 @@
 package script
 
-// EnvService is the consumer-owned port for environment-variable lookups (R10).
-type EnvService interface {
-	Get(name string, def ...string) string
-	Has(name string) bool
-	IsTruthy(name string, def ...string) bool
-	NormalizeBool(value string) string
-	All() map[string]string
-	Int(name string, def ...int) (int, error)
-	Bool(name string, def ...bool) bool
-	List(name, sep string, def ...[]string) []string
-}
+import "github.com/supanadit/ezx/env"
 
-// EnvModule exposes ezx.env: environment variable lookup helpers to scripts.
-type EnvModule struct{ EnvService }
+// EnvModule exposes ezx.env: environment variable lookup helpers to scripts,
+// over env.Service.
+type EnvModule struct{ *env.Service }
 
-// NewEnvModule returns an EnvModule backed by the given environment port.
-func NewEnvModule(svc EnvService) *EnvModule {
-	return &EnvModule{EnvService: svc}
+// NewEnvModule returns an EnvModule backed by the given environment service.
+func NewEnvModule(svc *env.Service) *EnvModule {
+	return &EnvModule{Service: svc}
 }

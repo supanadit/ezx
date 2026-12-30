@@ -3,35 +3,25 @@
 package posix
 
 import (
-	"bufio"
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 )
 
-// DiskFreePercent returns the free space percentage for the mount containing
-// path (0-100). It is a generic liveness helper for container health checks.
-func diskFreePercent(path string) (int, error) {
+// diskFree returns the free-space percentage and free megabytes for the mount
+// containing path from a single statfs call.
+func diskFree(path string) (percent, mb int, err error) {
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(path, &st); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	total := st.Blocks
-	free := st.Bavail
-	if total == 0 {
-		return 0, nil
+	if st.Blocks != 0 {
+		percent = int(st.Bavail * 100 / st.Blocks)
 	}
-	return int(free * 100 / total), nil
-}
-
-// DiskFreeMB returns the free space in megabytes for the mount containing path.
-func diskFreeMB(path string) (int, error) {
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(path, &st); err != nil {
-		return 0, err
-	}
-	return int(st.Bavail * uint64(st.Bsize) / (1024 * 1024)), nil
+	mb = int(st.Bavail * uint64(st.Bsize) / (1024 * 1024))
+	return percent, mb, nil
 }
 
 // ProcessRunning reports whether a process whose comm equals name (or contains
@@ -43,10 +33,7 @@ func processRunning(name string) bool {
 		return false
 	}
 	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		if _, err := os.Stat(filepath.Join("/proc", e.Name(), "stat")); err != nil {
+		if !e.IsDir() || !isNumeric(e.Name()) {
 			continue
 		}
 		comm := readProcComm(e.Name())
@@ -65,7 +52,7 @@ func zombieCount() int {
 		return 0
 	}
 	for _, e := range entries {
-		if !e.IsDir() {
+		if !e.IsDir() || !isNumeric(e.Name()) {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join("/proc", e.Name(), "stat"))
@@ -73,13 +60,12 @@ func zombieCount() int {
 			continue
 		}
 		// Field 3 (after the comm in parens) is the process state.
-		idx := strings.LastIndexByte(string(data), ')')
+		idx := bytes.LastIndexByte(data, ')')
 		if idx < 0 || idx+2 >= len(data) {
 			continue
 		}
-		rest := string(data[idx+2:])
-		fields := strings.Fields(rest)
-		if len(fields) > 0 && fields[0] == "Z" {
+		state := bytes.TrimLeft(data[idx+1:], " ")
+		if len(state) > 0 && state[0] == 'Z' {
 			count++
 		}
 	}
@@ -88,14 +74,26 @@ func zombieCount() int {
 
 // readProcComm reads the comm (executable name) of a process by PID.
 func readProcComm(pid string) string {
-	f, err := os.Open(filepath.Join("/proc", pid, "comm"))
+	data, err := os.ReadFile(filepath.Join("/proc", pid, "comm"))
 	if err != nil {
 		return ""
 	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	if sc.Scan() {
-		return sc.Text()
+	line := string(data)
+	if i := strings.IndexByte(line, '\n'); i >= 0 {
+		line = line[:i]
 	}
-	return ""
+	return strings.TrimSuffix(line, "\r")
+}
+
+// isNumeric reports whether s is a non-empty decimal process id.
+func isNumeric(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }

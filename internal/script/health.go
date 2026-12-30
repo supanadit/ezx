@@ -9,8 +9,7 @@ import (
 // ProbeChecker runs health and readiness checks (consumer-owned port).
 type ProbeChecker interface {
 	Check(ctx context.Context, p domain.Probe) (bool, error)
-	DiskFreePercent(path string) (int, error)
-	DiskFreeMB(path string) (int, error)
+	DiskFree(path string) (percent, mb int, err error)
 	ProcessRunning(name string) bool
 	ZombieCount() int
 }
@@ -91,9 +90,8 @@ func (m *ProbeModule) Exec(cmd ...string) bool {
 // DiskOK reports whether the mount containing path has at least minFreeMB
 // free and minFreePercent free (both checked).
 func (m *ProbeModule) Disk(path string, minFreePercent, minFreeMB int) bool {
-	percent, err1 := m.probes.DiskFreePercent(path)
-	mb, err2 := m.probes.DiskFreeMB(path)
-	if err1 != nil || err2 != nil {
+	percent, mb, err := m.probes.DiskFree(path)
+	if err != nil {
 		return false
 	}
 	return percent >= minFreePercent && mb >= minFreeMB

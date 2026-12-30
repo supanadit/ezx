@@ -308,3 +308,43 @@ func TestEditorDefine(t *testing.T) {
 		t.Fatalf("WP_DEBUG duplicated (%d):\n%s", c, got)
 	}
 }
+
+// countingFile records Replace calls so AddAll's single-write behavior is
+// pinned (it used to rewrite the whole file once per value).
+type countingFile struct {
+	diskFile
+	writes int
+}
+
+func (f *countingFile) Replace(content string) error {
+	f.writes++
+	return f.diskFile.Replace(content)
+}
+
+func TestEditorAddAllWritesOnce(t *testing.T) {
+	dir := t.TempDir()
+	cfg := writeFile(t, dir, "httpd.conf", "Listen 80\n")
+	f := &countingFile{diskFile: diskFile{path: cfg}}
+	ed := New(f, Options{})
+
+	vals := []string{"a.example", "b.example", "a.example", "c.example"}
+	if err := ed.AddAll("ServerAlias", vals); err != nil {
+		t.Fatalf("AddAll: %v", err)
+	}
+	if f.writes != 1 {
+		t.Fatalf("Replace calls = %d, want 1", f.writes)
+	}
+	want := "Listen 80\nServerAlias a.example\nServerAlias b.example\nServerAlias c.example\n"
+	got, _ := ed.Read()
+	if got != want {
+		t.Fatalf("content = %q, want %q", got, want)
+	}
+
+	// Re-running is idempotent and does not rewrite.
+	if err := ed.AddAll("ServerAlias", vals); err != nil {
+		t.Fatalf("AddAll second: %v", err)
+	}
+	if f.writes != 1 {
+		t.Fatalf("Replace calls after idempotent run = %d, want 1", f.writes)
+	}
+}

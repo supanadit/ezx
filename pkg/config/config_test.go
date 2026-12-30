@@ -262,3 +262,27 @@ func TestYamlBuildPercent(t *testing.T) {
 		t.Errorf("percent mangled\n---\n%s", out)
 	}
 }
+
+func TestAutoQuoteRules(t *testing.T) {
+	cases := []struct {
+		value         string
+		allowDecimals bool
+		want          bool
+	}{
+		{"100", true, false},
+		{"100", false, false},
+		{"256MB", true, false},
+		{"256MB", false, false},
+		{"true", true, false},
+		{"on", false, false},
+		{"1.5", true, false}, // config builder leaves decimals bare
+		{"1.5", false, true}, // file provisioning keeps decimals quoted
+		{"hello world", true, true},
+		{"", true, true},
+	}
+	for _, c := range cases {
+		if got := AutoQuote(c.value, c.allowDecimals); got != c.want {
+			t.Errorf("AutoQuote(%q, %v) = %v, want %v", c.value, c.allowDecimals, got, c.want)
+		}
+	}
+}

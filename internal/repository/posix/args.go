@@ -2,6 +2,7 @@ package posix
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 
@@ -16,9 +17,9 @@ import (
 // callbacks see the full environment.
 func BuildArgs(p domain.Process, environ []string) ([]string, error) {
 	var args []string
-	lookup := lookupFrom(environ)
+	ec := newEnvContext(environ)
 	for _, a := range p.Arguments {
-		args = append(args, expandEnvVarsFrom(a, nil, lookup))
+		args = append(args, expandEnvVarsFrom(a, nil, ec.lookup))
 	}
 	if p.ArgsFunc != nil {
 		extra, err := p.ArgsFunc(environ)
@@ -28,7 +29,7 @@ func BuildArgs(p domain.Process, environ []string) ([]string, error) {
 		return append(args, extra...), nil
 	}
 	for _, op := range p.ArgOperations {
-		produced, err := executeArgOperation(op, environ)
+		produced, err := executeArgOperation(op, ec)
 		if err != nil {
 			return nil, err
 		}
@@ -37,53 +38,37 @@ func BuildArgs(p domain.Process, environ []string) ([]string, error) {
 	return args, nil
 }
 
-// lookupFrom adapts an environ slice into an os.LookupEnv-compatible function for
-// interpolation.
-func lookupFrom(environ []string) func(string) (string, bool) {
-	return func(name string) (string, bool) {
-		return env.Lookup(environ, name)
-	}
-}
-
 // argConditionMet reports whether an ArgOperation should produce arguments.
 // ConditionFunc overrides When when set; otherwise the When EnvCondition gates.
-func argConditionMet(op domain.ArgOperation, environ []string) bool {
+func argConditionMet(op domain.ArgOperation, ec envContext) bool {
 	if op.ConditionFunc != nil {
-		return op.ConditionFunc(environ)
+		return op.ConditionFunc(ec.environ)
 	}
-	return envConditionMet(op.When, environ)
+	return envConditionMet(op.When, ec.index)
 }
 
 // executeArgOperation runs a single ArgOperation, returning zero or more arguments.
-func executeArgOperation(op domain.ArgOperation, environ []string) ([]string, error) {
-	if !argConditionMet(op, environ) {
+func executeArgOperation(op domain.ArgOperation, ec envContext) ([]string, error) {
+	if !argConditionMet(op, ec) {
 		return nil, nil
 	}
 
 	// Pattern-enum: repeat once per env var match, transforming the captured name.
 	if op.FromEnvPattern != "" {
-		matches, err := env.Enumerate(environ, op.FromEnvPattern)
+		sources, err := resolveEnvSources(ec, "", op.FromEnvPattern, "", false, op.NameTransform, op.NameTransformFunc)
 		if err != nil {
-			return nil, fmt.Errorf("invalid FromEnvPattern %q: %w", op.FromEnvPattern, err)
+			return nil, err
 		}
 		var args []string
-		for _, m := range matches {
-			captured := m.Captures[1]
-			name := captured
-			if op.NameTransformFunc != nil {
-				name = op.NameTransformFunc(captured)
-			} else {
-				name = applyNameTransform(captured, op.NameTransform)
-			}
-			src := envSource{value: m.Value, captures: m.Captures[1:], name: name}
-			args = append(args, formatArg(op, src, environ)...)
+		for _, src := range sources {
+			args = append(args, formatArg(op, src)...)
 		}
 		return args, nil
 	}
 
 	// FromEnv: a single env var drives the value (and may gate a bare-flag toggle).
 	if op.FromEnv != "" {
-		value, ok := env.Lookup(environ, op.FromEnv)
+		value, ok := ec.index.Lookup(op.FromEnv)
 		if op.Format == domain.ArgFormatBareFlag {
 			if ok && env.IsTruthyValue(value) {
 				return []string{op.Flag}, nil
@@ -100,21 +85,21 @@ func executeArgOperation(op domain.ArgOperation, environ []string) ([]string, er
 				if part == "" {
 					continue
 				}
-				args = append(args, formatArg(op, envSource{value: part}, environ)...)
+				args = append(args, formatArg(op, envSource{value: part, lookup: ec.lookup})...)
 			}
 			return args, nil
 		}
-		return formatArg(op, envSource{value: value}, environ), nil
+		return formatArg(op, envSource{value: value, lookup: ec.lookup}), nil
 	}
 
 	// Literal: no env source. Gating was handled by argConditionMet (When/ConditionFunc).
-	return formatArg(op, envSource{}, environ), nil
+	return formatArg(op, envSource{lookup: ec.lookup}), nil
 }
 
 // formatArg assembles a single argument from an ArgOperation and a resolved source,
 // according to the operation's Format.
-func formatArg(op domain.ArgOperation, src envSource, environ []string) []string {
-	value := interpolateArgValue(op, src, environ)
+func formatArg(op domain.ArgOperation, src envSource) []string {
+	value := interpolateArgValue(op, src)
 	switch op.Format {
 	case domain.ArgFormatBareFlag:
 		return []string{op.Flag}
@@ -129,8 +114,8 @@ func formatArg(op domain.ArgOperation, src envSource, environ []string) []string
 
 // interpolateArgValue resolves an operation's Value template against a source,
 // applying ValueTransformFunc to ${value}, then expanding ${VAR} and ${VAR:-default}
-// references from the environment. An empty template defaults to "${value}".
-func interpolateArgValue(op domain.ArgOperation, src envSource, environ []string) string {
+// references from the source's environment snapshot. An empty template defaults to "${value}".
+func interpolateArgValue(op domain.ArgOperation, src envSource) string {
 	tpl := op.Value
 	if tpl == "" {
 		tpl = "${value}"
@@ -152,5 +137,9 @@ func interpolateArgValue(op domain.ArgOperation, src envSource, environ []string
 		}
 		return src.captures[idx-1]
 	})
-	return expandEnvVarsFrom(s, &src, lookupFrom(environ))
+	lookup := src.lookup
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	return expandEnvVarsFrom(s, &src, lookup)
 }

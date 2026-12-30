@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	osuser "os/user"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -161,15 +162,22 @@ func TestSupplementaryGroups(t *testing.T) {
 }
 
 func TestEnableNoNewPrivs(t *testing.T) {
+	// PR_SET_NO_NEW_PRIVS is per-thread and Go goroutines migrate between OS
+	// threads. Pin this goroutine so the prctl and the status read observe the
+	// same thread, and read that thread's own status.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
 	if err := EnableNoNewPrivs(); err != nil {
 		t.Fatalf("EnableNoNewPrivs: %v", err)
 	}
-	data, err := os.ReadFile("/proc/self/status")
+	path := "/proc/self/task/" + strconv.Itoa(syscall.Gettid()) + "/status"
+	data, err := os.ReadFile(path)
 	if err != nil {
-		t.Skipf("/proc/self/status unavailable: %v", err)
+		t.Skipf("%s unavailable: %v", path, err)
 	}
 	if !strings.Contains(string(data), "NoNewPrivs:\t1") {
-		t.Fatalf("expected NoNewPrivs:\\t1 in /proc/self/status")
+		t.Fatalf("expected NoNewPrivs:\\t1 in %s", path)
 	}
 }
 

@@ -17,14 +17,15 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/supanadit/ezx/crypto"
 	"github.com/supanadit/ezx/domain"
+	"github.com/supanadit/ezx/env"
 	"github.com/supanadit/ezx/internal/repository/posix"
 	"github.com/supanadit/ezx/internal/script"
 	"github.com/supanadit/ezx/internal/workers"
-	"github.com/supanadit/ezx/pkg/config"
-	"github.com/supanadit/ezx/pkg/editor"
 	"github.com/supanadit/ezx/pkg/logging"
 	"github.com/supanadit/ezx/pkg/scriptengine"
+	"github.com/supanadit/ezx/route"
 )
 
 // registerTestHostModule wires the aggregate ezx host module into reg using
@@ -46,18 +47,14 @@ func registerTestHostModule(d testHostDeps) {
 	reg.Register("ezx", func(b scriptengine.Binder) any {
 		return script.NewEzxModule(script.Deps{
 			Ctx:          ctx,
-			Env:          stubEnv{},
-			Crypto:       stubCrypto{},
-			Route:        stubRoute{e: router, call: b.Invoker(), onAdd: d.onRouteAdd},
-			Net:          stubNet{},
-			Archive:      stubArchive{},
-			Filesystem:   stubFS{},
-			Config:       testConfig{},
+			Env:          env.NewService(),
+			Crypto:       crypto.NewService(),
+			Route:        route.NewService(testRouter{e: router, onAdd: d.onRouteAdd}, b.Invoker()),
 			Log:          log,
 			Proc:         func(n domain.ProcessNode) script.ProcessHandle { return factory(n) },
 			Execer:       adapter.Exec,
 			DropPrivs:    adapter.DropPrivileges,
-			Editors:      testEditors{adapter},
+			Editors:      adapter,
 			Probes:       adapter,
 			Chain:        orch,
 			ChainService: fakeChain{},
@@ -66,24 +63,6 @@ func registerTestHostModule(d testHostDeps) {
 			Gate:         b.Gate(),
 		})
 	})
-}
-
-// testConfig adapts pkg/config to the script config port.
-type testConfig struct{}
-
-func (testConfig) Build(spec map[string]any) (string, error) { return config.Build(spec) }
-func (testConfig) Builder(o config.Options) *config.Builder {
-	return config.NewBuilder().WithOptions(o)
-}
-func (testConfig) Yaml(obj map[string]any, indent int) (string, error) {
-	return config.MarshalYAML(obj, indent)
-}
-
-// testEditors adapts the OS adapter to the script editor port.
-type testEditors struct{ a *posix.Adapter }
-
-func (e testEditors) Open(path string, opts ...editor.Options) *editor.Editor {
-	return editor.New(e.a.OpenFileEditor(path), opts...)
 }
 
 // buildTestEngine wires an Engine with the env + editor host modules and a
@@ -899,57 +878,25 @@ func TestChainBindingOneshotOnStartRuns(t *testing.T) {
 // Test doubles for the host-module ports. The engine test may not import a
 // concrete module (orchestrator §6), so each port is satisfied locally; the
 // real behaviour is covered by the module and pkg library tests.
-type stubEnv struct{ script.EnvService }
-
-func (stubEnv) Get(name string, def ...string) string {
-	if v, ok := os.LookupEnv(name); ok {
-		return v
-	}
-	if len(def) > 0 {
-		return def[0]
-	}
-	return ""
-}
-
-func (stubEnv) Has(name string) bool {
-	_, ok := os.LookupEnv(name)
-	return ok
-}
-
-type stubCrypto struct{ script.CryptoService }
-
-type stubArchive struct{ script.ArchiveService }
-
-type stubNet struct{ script.NetService }
-
-// stubFS implements only the operation the callback tests use as a side effect.
-type stubFS struct{ script.FilesystemService }
-
-func (stubFS) Write(path, content string, perm os.FileMode, owner string) (string, error) {
-	if err := os.WriteFile(path, []byte(content), perm); err != nil {
-		return "", err
-	}
-	return path, nil
-}
-
-// stubRoute binds script handlers to the shared router like route.Service.
-type stubRoute struct {
+// testRouter adapts *echo.Echo to route.Router, optionally signalling on Add so
+// tests can synchronize route registration with a ServeHTTP call.
+type testRouter struct {
 	e     *echo.Echo
-	call  scriptengine.Invoker
 	onAdd func()
 }
 
-func (r stubRoute) Get(path string, h any) error    { return r.add(http.MethodGet, path, h) }
-func (r stubRoute) Post(path string, h any) error   { return r.add(http.MethodPost, path, h) }
-func (r stubRoute) Put(path string, h any) error    { return r.add(http.MethodPut, path, h) }
-func (r stubRoute) Delete(path string, h any) error { return r.add(http.MethodDelete, path, h) }
-
-func (r stubRoute) add(method, path string, h any) error {
-	if r.e == nil || r.call == nil {
-		return errors.New("route stub: no router or caller")
+func (r testRouter) HasRoute(method, path string) bool {
+	for _, rt := range r.e.Routes() {
+		if rt.Method == method && rt.Path == path {
+			return true
+		}
 	}
+	return false
+}
+
+func (r testRouter) Add(method, path string, handler func() (any, error)) {
 	r.e.Add(method, path, func(c echo.Context) error {
-		res, err := r.call.Call(h)
+		res, err := handler()
 		if err != nil {
 			return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		}
@@ -961,7 +908,6 @@ func (r stubRoute) add(method, path string, h any) error {
 	if r.onAdd != nil {
 		r.onAdd()
 	}
-	return nil
 }
 
 // fakeChain mirrors chain.Service's canonical form (tree desugar + edge
@@ -1215,13 +1161,9 @@ func TestParallelNodeCallbacksAreSerialized(t *testing.T) {
 	reg.Register("ezx", func(b scriptengine.Binder) any {
 		return script.NewEzxModule(script.Deps{
 			Ctx:          context.Background(),
-			Env:          stubEnv{},
-			Crypto:       stubCrypto{},
-			Route:        stubRoute{call: b.Invoker()},
-			Net:          stubNet{},
-			Archive:      stubArchive{},
-			Filesystem:   stubFS{},
-			Config:       testConfig{},
+			Env:          env.NewService(),
+			Crypto:       crypto.NewService(),
+			Route:        route.NewService(nil, b.Invoker()),
 			Log:          log,
 			Proc:         func(n domain.ProcessNode) script.ProcessHandle { return factory(n) },
 			Chain:        orch,

@@ -26,6 +26,8 @@ func (s *Service) supervise(d superviseDeps) error {
 	ctx, node, proc, co, rotate := d.ctx, d.node, d.proc, d.co, d.rotate
 
 	shutdown := s.resolveShutdown(node)
+	policy := s.restartPolicy(node)
+	lc := s.logConfig(node)
 
 	retries := 0
 	for {
@@ -42,26 +44,21 @@ func (s *Service) supervise(d superviseDeps) error {
 				}
 			}
 
-			shouldRestart := s.shouldRestart(node, code)
-			if !shouldRestart {
+			if !policy.shouldRestart(code) {
 				return s.exitCodeErr(code, err)
 			}
-			if node.Restart != nil && node.Restart.MaxRetries > 0 && retries >= node.Restart.MaxRetries {
+			if policy.retriesExhausted(retries) {
 				s.log.Warn("[%s] restart retries exhausted", node.Name)
 				return s.exitCodeErr(code, err)
 			}
 			retries++
-			backoff := s.backoff(node)
+			backoff := policy.backoff
 			s.log.Info("[%s] restarting in %v", node.Name, backoff)
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-s.sleep(backoff):
+			if err := s.waitBackoff(ctx, backoff); err != nil {
+				return err
 			}
-			// Build a fresh handle: a NodeProcess is single-use (its Start
-			// is idempotent), so restarting requires a new one per attempt.
-			proc = s.proc(node)
-			if err := proc.Start(ctx, os.Environ(), s.logConfig(node)); err != nil {
+			proc, err = s.freshProcess(ctx, node, os.Environ(), lc)
+			if err != nil {
 				return err
 			}
 			if rotate != nil {
@@ -81,27 +78,6 @@ func (s *Service) exitCodeErr(code int, err error) error {
 		return &exit.Error{Code: code}
 	}
 	return err
-}
-
-func (s *Service) shouldRestart(node domain.ProcessNode, code int) bool {
-	if node.Restart == nil {
-		return false
-	}
-	switch node.Restart.Mode {
-	case domain.RestartAlways:
-		return true
-	case domain.RestartOnFailure:
-		return code != 0
-	default: // RestartNever
-		return false
-	}
-}
-
-func (s *Service) backoff(node domain.ProcessNode) time.Duration {
-	if node.Restart != nil && node.Restart.Backoff > 0 {
-		return node.Restart.Backoff
-	}
-	return time.Second
 }
 
 func (s *Service) logConfig(node domain.ProcessNode) domain.LogConfig {

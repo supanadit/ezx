@@ -196,7 +196,7 @@ func addZipEntry(zw *zip.Writer, source, name string) error {
 	if info.IsDir() {
 		return addZipDir(zw, source, name)
 	}
-	return addZipFile(zw, source, name)
+	return addZipFile(zw, source, name, info)
 }
 
 func addZipDir(zw *zip.Writer, source, name string) error {
@@ -219,15 +219,11 @@ func addZipDir(zw *zip.Writer, source, name string) error {
 			_, err := zw.Create(entryName)
 			return err
 		}
-		return addZipFile(zw, path, entryName)
+		return addZipFile(zw, path, entryName, info)
 	})
 }
 
-func addZipFile(zw *zip.Writer, source, name string) error {
-	info, err := os.Lstat(source)
-	if err != nil {
-		return err
-	}
+func addZipFile(zw *zip.Writer, source, name string, info os.FileInfo) error {
 	if info.Mode()&os.ModeSymlink != 0 {
 		target, err := os.Readlink(source)
 		if err != nil {

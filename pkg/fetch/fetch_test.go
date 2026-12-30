@@ -163,3 +163,35 @@ func testSHA256Hex(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
+
+func TestDownloadNoOverwriteSkipsNetwork(t *testing.T) {
+	hit := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hit = true
+		fmt.Fprint(w, "new")
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "keep.bin")
+	if err := os.WriteFile(dst, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	n, digest, err := Download(context.Background(), srv.URL, dst, DownloadOptions{})
+	if err != nil {
+		t.Fatalf("Download: %v", err)
+	}
+	if n != 0 || digest != "" {
+		t.Fatalf("Download returned (%d, %q), want (0, \"\") for skipped download", n, digest)
+	}
+	if hit {
+		t.Fatal("server was contacted even though dest exists and Overwrite is false")
+	}
+	data, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "old" {
+		t.Fatalf("existing dest changed: %q", data)
+	}
+}
