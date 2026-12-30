@@ -1,4 +1,4 @@
-// ezx bootstrap examples/log-rotation-app.js
+// ezx bootstrap examples/bootstrap/log-rotation-app.js
 // Demonstrates rotating log files that the supervised process opens itself —
 // the case log.stdout/log.filePath cannot cover, because ezx does not own the
 // descriptor. (Traefik, Apache httpd and Nginx all write their access/error

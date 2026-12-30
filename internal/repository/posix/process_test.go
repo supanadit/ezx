@@ -448,3 +448,28 @@ func TestStartNoGoroutineLeakPerSpawn(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 }
+
+func TestCallbackOnlyOneshotExitsZero(t *testing.T) {
+	node := domain.ProcessNode{Name: "init", Oneshot: true}
+	for _, tc := range []struct {
+		name   string
+		reaper *Reaper
+	}{
+		{"without reaper", nil},
+		{"with reaper", NewReaper(nil)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := NewProcessRepository(node, tc.reaper)
+			if err := repo.Start(context.Background(), nil, domain.LogConfig{}); err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			code, err := repo.Wait()
+			if err != nil {
+				t.Fatalf("Wait: %v", err)
+			}
+			if code != 0 {
+				t.Fatalf("Wait() code = %d, want 0", code)
+			}
+		})
+	}
+}

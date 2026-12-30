@@ -2,6 +2,7 @@ package script
 
 import (
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"unicode"
@@ -237,4 +238,90 @@ func TestProcessNodeFieldSurface(t *testing.T) {
 			t.Errorf("process node: missing or renamed field %q", f)
 		}
 	}
+}
+
+// TestTypesDeclarationMatchesAPISurface locks ezx.d.ts to the exact runtime API
+// surface: every host module, method, sub-object method, and locked domain
+// config field must be declared in ezx.d.ts.
+func TestTypesDeclarationMatchesAPISurface(t *testing.T) {
+	dts := TypesDeclaration
+	if !strings.Contains(dts, `declare module "ezx"`) {
+		t.Fatal(`ezx.d.ts missing 'declare module "ezx"'`)
+	}
+
+	interfaces := parseTSInterfaces(dts)
+	exportRe := regexp.MustCompile(`export const (\w+):\s*(\w+);`)
+	moduleIfaces := map[string]string{}
+	for _, m := range exportRe.FindAllStringSubmatch(dts, -1) {
+		moduleIfaces[m[1]] = m[2]
+	}
+
+	for _, mod := range expectedAPISurface {
+		ifaceName, ok := moduleIfaces[mod.name]
+		if !ok {
+			t.Errorf("ezx.d.ts: missing 'export const %s: ...;'", mod.name)
+			continue
+		}
+		body, ok := interfaces[ifaceName]
+		if !ok {
+			t.Errorf("ezx.d.ts: missing interface %s for module %q", ifaceName, mod.name)
+			continue
+		}
+		for _, method := range mod.methods {
+			if !hasTSMember(body, method, true) {
+				t.Errorf("ezx.d.ts: interface %s (module %q) missing method %q", ifaceName, mod.name, method)
+			}
+		}
+	}
+
+	subIfaceNames := map[string]string{
+		"editor.open() → FileEditor":                 "FileEditor",
+		"process.spawn() → ProcessHandle":            "SpawnedProcess",
+		"config.builder() → ConfigBuilder":           "ConfigBuilder",
+		"config.builder().section() → ConfigSection": "ConfigSection",
+	}
+	for _, sub := range subObjectSurfaces {
+		ifaceName, ok := subIfaceNames[sub.name]
+		if !ok {
+			t.Errorf("test mapping missing sub-object %q", sub.name)
+			continue
+		}
+		body, ok := interfaces[ifaceName]
+		if !ok {
+			t.Errorf("ezx.d.ts: missing sub-object interface %s", ifaceName)
+			continue
+		}
+		for _, method := range sub.methods {
+			if !hasTSMember(body, method, true) {
+				t.Errorf("ezx.d.ts: interface %s missing method %q", ifaceName, method)
+			}
+		}
+	}
+
+	for _, f := range logConfigFields {
+		if !hasTSMember(interfaces["LogConfig"], f, false) {
+			t.Errorf("ezx.d.ts: interface LogConfig missing field %q", f)
+		}
+	}
+	for _, f := range processNodeFields {
+		if !hasTSMember(interfaces["ProcessNode"], f, false) {
+			t.Errorf("ezx.d.ts: interface ProcessNode missing field %q", f)
+		}
+	}
+}
+
+func parseTSInterfaces(dts string) map[string]string {
+	out := map[string]string{}
+	re := regexp.MustCompile(`(?ms)export interface (\w+)\s*\{(.*?)^\s*\}`)
+	for _, m := range re.FindAllStringSubmatch(dts, -1) {
+		out[m[1]] = m[2]
+	}
+	return out
+}
+
+func hasTSMember(body, name string, method bool) bool {
+	if method {
+		return regexp.MustCompile(`(?m)^\s*` + regexp.QuoteMeta(name) + `\s*\(`).MatchString(body)
+	}
+	return regexp.MustCompile(`(?m)^\s*` + regexp.QuoteMeta(name) + `\??\s*:`).MatchString(body)
 }

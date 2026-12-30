@@ -46,9 +46,63 @@ func (e *Engine) RunFile(ctx context.Context, path string) error {
 	return e.runSource(ctx, abs, string(src))
 }
 
-// transpile strips TypeScript syntax from .ts/.tsx entrypoints so scripts can
-// be authored in either language. Plain JS passes through untouched. esbuild
-// strips types without type-checking; type errors are not reported here.
+var tsExtensions = []string{".ts", ".mts", ".cts", ".tsx"}
+
+func isTypeScript(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".ts", ".mts", ".cts", ".tsx":
+		return true
+	default:
+		return false
+	}
+}
+
+func isRegularFile(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && !fi.IsDir()
+}
+
+// resolveModulePath extends require.DefaultPathResolver with TypeScript module
+// resolution: extensionless imports (`./helper`), NodeNext `.js` specifiers
+// (`./helper.js` → `./helper.ts`), and directory `index.ts` fallbacks.
+func resolveModulePath(base, name string) string {
+	p := require.DefaultPathResolver(base, name)
+	if isRegularFile(p) {
+		return p
+	}
+	if strings.HasSuffix(p, ".js") {
+		stem := strings.TrimSuffix(p, ".js")
+		for _, ext := range tsExtensions {
+			if isRegularFile(stem + ext) {
+				return stem + ext
+			}
+		}
+		return p
+	}
+	if filepath.Ext(p) == "" && !isRegularFile(p+".js") && !isRegularFile(p+".json") {
+		for _, ext := range tsExtensions {
+			if isRegularFile(p + ext) {
+				return p + ext
+			}
+		}
+	}
+	return p
+}
+
+// loadModuleSource reads a required module from disk and transpiles TypeScript
+// files to CommonJS so multi-file .ts bootstrap scripts work via require/import.
+func loadModuleSource(filename string) ([]byte, error) {
+	src, err := require.DefaultSourceLoader(filename)
+	if err != nil {
+		return nil, err
+	}
+	return transpile(filename, src)
+}
+
+// transpile strips TypeScript syntax and converts ESM import/export statements
+// to CommonJS for .ts/.tsx entrypoints and imported modules. Plain JS passes
+// through untouched. esbuild strips types without type-checking; type errors
+// are checked out-of-band with tsc against ezx.d.ts.
 func transpile(path string, src []byte) ([]byte, error) {
 	var loader esbuild.Loader
 	switch strings.ToLower(filepath.Ext(path)) {
@@ -61,6 +115,7 @@ func transpile(path string, src []byte) ([]byte, error) {
 	}
 	out := esbuild.Transform(string(src), esbuild.TransformOptions{
 		Loader:     loader,
+		Format:     esbuild.FormatCommonJS,
 		Target:     esbuild.ES2022,
 		Sourcefile: path,
 		Sourcemap:  esbuild.SourceMapInline,
@@ -257,9 +312,21 @@ func (e *Engine) runSource(ctx context.Context, name, source string) error {
 	vm := sobek.New()
 	vm.SetFieldNameMapper(newFieldNameMapper())
 
-	// require("ezx/...") resolves to the registered host modules.
-	registry := require.NewRegistry(require.WithGlobalFolders())
+	// require("ezx") resolves to the registered host modules, and relative
+	// require()/import calls resolve and transpile .ts/.tsx files too.
+	registry := require.NewRegistry(
+		require.WithGlobalFolders(),
+		require.WithPathResolver(resolveModulePath),
+		require.WithLoader(loadModuleSource),
+	)
 	registry.Enable(vm)
+	if isTypeScript(name) {
+		exports := vm.NewObject()
+		mod := vm.NewObject()
+		_ = mod.Set("exports", exports)
+		_ = vm.Set("module", mod)
+		_ = vm.Set("exports", exports)
+	}
 	gate := newVMGate(vm)
 	binder := vmBinder{vm: vm, gate: gate}
 	for name, loader := range e.registry.Modules() {

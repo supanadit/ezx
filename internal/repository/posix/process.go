@@ -185,6 +185,9 @@ func (s *ProcessRepository) streamWriter(lc domain.LogConfig, dest domain.LogDes
 // Wait blocks until the process exits and returns its exit code.
 func (s *ProcessRepository) Wait() (int, error) {
 	<-s.done
+	if s.node.Process.BinaryPath == "" {
+		return 0, nil
+	}
 	if s.usedReaper {
 		// The reaper recorded the authoritative exit code (it reaps via
 		// wait4). ProcessState is unpopulated because cmd.Wait was never

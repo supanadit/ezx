@@ -1,8 +1,6 @@
 // ezx bootstrap examples/bootstrap/demo.ts
-// TypeScript entrypoint: esbuild strips the types, sobek runs the JS.
-declare function require(name: string): any;
-
-const { env, log } = require("ezx");
+// TypeScript entrypoint: esbuild strips types & converts ESM imports, sobek runs the JS.
+import { env, log } from "ezx";
 
 interface Greeting {
 	name: string;

@@ -88,6 +88,7 @@ func main() {
 		fx.Invoke(
 			registerHostModules,
 			terminal.NewBootstrapHandler,
+			registerTypesCmd,
 			rest.NewHealthHandler,
 			// Start the health server BEFORE running the root command: the
 			// bootstrap script blocks in chain.run, so a later OnStart would
@@ -174,6 +175,12 @@ func startHealthServer(e *echo.Echo, lc fx.Lifecycle) {
 			return e.Close()
 		},
 	})
+}
+
+// registerTypesCmd wires the `ezx types` subcommand with the embedded ezx.d.ts
+// declaration without coupling internal/terminal to internal/script.
+func registerTypesCmd(rootCmd *cobra.Command) {
+	terminal.NewTypesHandler(rootCmd, script.TypesDeclaration)
 }
 
 // registerRootCmd runs the root command once the fx app starts.
