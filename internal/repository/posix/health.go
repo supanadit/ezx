@@ -3,6 +3,7 @@ package posix
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -173,12 +174,19 @@ func checkHTTP(ctx context.Context, probe domain.Probe) (bool, error) {
 		if resp.StatusCode != probe.HTTP.ExpectStatus {
 			return false, fmt.Errorf("unexpected status %d", resp.StatusCode)
 		}
-		return true, nil
+	} else if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return false, fmt.Errorf("unexpected status %d", resp.StatusCode)
 	}
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		return true, nil
+	if probe.HTTP.ExpectBody != "" {
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if err != nil {
+			return false, err
+		}
+		if !strings.Contains(string(body), probe.HTTP.ExpectBody) {
+			return false, fmt.Errorf("response body did not contain %q", probe.HTTP.ExpectBody)
+		}
 	}
-	return false, fmt.Errorf("unexpected status %d", resp.StatusCode)
+	return true, nil
 }
 
 // DiskFree reports the free-space percentage and free megabytes of the

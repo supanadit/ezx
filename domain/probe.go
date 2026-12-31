@@ -75,4 +75,7 @@ type HTTPProbe struct {
 	// ExpectStatus, when non-zero, is the required status code. When zero, any
 	// 2xx status is accepted.
 	ExpectStatus int
+	// ExpectBody, when non-empty, requires the response body to contain this
+	// substring in addition to passing the status check.
+	ExpectBody string
 }

@@ -51,17 +51,21 @@ func main() {
 		}
 	}
 
+	isBootstrap := isBootstrapInvocation(os.Args[1:])
+
 	// The process-wide reaper (PID 1 init role): installs the subreaper and
-	// reaps zombies. Started immediately (before fx's OnStart runs the CLI) so
-	// spawned processes never hang waiting on an unstarted reaper.
+	// reaps zombies. Only needed for `ezx bootstrap`, not short-lived CLI
+	// commands like `ezx check` or `ezx types`.
 	reaper := posix.NewReaper(func(format string, args ...any) {
 		fmt.Fprintf(os.Stderr, "[reaper] "+format+"\n", args...)
 	})
-	if err := reaper.Start(reaperCtx()); err != nil {
-		fmt.Fprintln(os.Stderr, "failed to start reaper:", err)
-		os.Exit(1)
+	if isBootstrap {
+		if err := reaper.Start(reaperCtx()); err != nil {
+			fmt.Fprintln(os.Stderr, "failed to start reaper:", err)
+			os.Exit(1)
+		}
+		defer reaper.Stop()
 	}
-	defer reaper.Stop()
 
 	app := fx.New(
 		fx.NopLogger,
@@ -87,10 +91,12 @@ func main() {
 			// its fx.As target stays scriptengine.Engine) to change languages.
 			fx.Annotate(jsengine.NewEngine, fx.As(new(scriptengine.Engine))),
 			fx.Annotate(runtime.NewService, fx.As(new(terminal.ScriptRunner))),
+			fx.Annotate(func(a *posix.Adapter) terminal.ProbeChecker { return a }),
 		),
 		fx.Invoke(
 			registerHostModules,
 			terminal.NewBootstrapHandler,
+			terminal.NewCheckHandler,
 			registerTypesCmd,
 			rest.NewHealthHandler,
 			// Start the health server BEFORE running the root command: the
@@ -155,6 +161,13 @@ func startHealthServer(e *echo.Echo, lc fx.Lifecycle) {
 	e.HideBanner = true
 	e.HidePort = true
 
+	// Only bind the health server for `ezx bootstrap`. One-shot CLI commands
+	// like `ezx check` run inside the container where EZX_HEALTH_ADDR is
+	// already bound by PID 1.
+	if !isBootstrapInvocation(os.Args[1:]) {
+		return
+	}
+
 	addr := os.Getenv("EZX_HEALTH_ADDR")
 	if addr == "" {
 		return
@@ -178,6 +191,21 @@ func startHealthServer(e *echo.Echo, lc fx.Lifecycle) {
 			return e.Close()
 		},
 	})
+}
+
+// isBootstrapInvocation reports whether the CLI invocation targets the
+// `bootstrap` subcommand (skipping leading flags, if any).
+func isBootstrapInvocation(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if len(a) > 0 && a[0] == '-' {
+			continue
+		}
+		return a == "bootstrap"
+	}
+	return false
 }
 
 // registerTypesCmd wires the `ezx types` subcommand with the embedded ezx.d.ts
